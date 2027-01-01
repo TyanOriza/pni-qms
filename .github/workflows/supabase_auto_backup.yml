@@ -1,0 +1,55 @@
+name: Supabase Daily Auto-Backup
+
+on:
+  schedule:
+    - cron: '0 19 * * *' # tiap malam jam 02:00 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository privat
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client (pg_dump)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Export & kompres database Supabase
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "ERROR: Secret SUPABASE_DB_URL belum diisi di GitHub Secrets!"
+            exit 1
+          fi
+          mkdir -p backups
+          STAMP=$(date -u +"%Y-%m-%d_%H%M-UTC")
+          FILE="backups/pni-qc-rnd-${STAMP}.sql.gz"
+          pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges --schema=public | gzip > "$FILE"
+          ls -lh "$FILE"
+          find backups -name "pni-qc-rnd-*.sql.gz" -mtime +90 -delete
+
+      - name: Simpan backup ke folder backups/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backups/
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan file backup."
+          else
+            git commit -m "chore(backup): auto-backup Supabase $(date -u +%Y-%m-%d)"
+            git push
+          fi
+
+      - name: Simpan juga sebagai Actions Artifact (retensi 90 hari)
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-backup-${{ github.run_id }}
+          path: backups/pni-qc-rnd-*.sql.gz
+          retention-days: 90
