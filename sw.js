@@ -4,11 +4,11 @@
  * - Stale-while-revalidate untuk aset statis lokal (JS, manifest, icon)
  * - Tidak pernah meng-cache request non-GET, Supabase, atau Gemini API
  */
-const CACHE_NAME = 'pni-qms-shell-v1';
+const CACHE_NAME = 'pni-qms-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
-  '/pni-icon.svg',
+  '/logo-PNI.png',
   '/pni-integration.js?v=8',
   '/pni-features.js?v=1',
 ];

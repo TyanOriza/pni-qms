@@ -32,8 +32,8 @@ jobs:
           marker = "<!-- pni-permanent-integration -->"
           snippet = (
               "\n  <!-- pni-permanent-integration -->\n"
-              "  <link rel=\"icon\" type=\"image/svg+xml\" href=\"./pni-icon.svg\">\n"
-              "  <link rel=\"apple-touch-icon\" href=\"./pni-icon.svg\">\n"
+              "  <link rel=\"icon\" type=\"image/png\" href=\"./logo-PNI.png\">\n"
+              "  <link rel=\"apple-touch-icon\" href=\"./logo-PNI.png\">\n"
               "  <link rel=\"manifest\" href=\"./manifest.json\">\n"
               "  <meta name=\"theme-color\" content=\"#0284c7\">\n"
               "  <script src=\"./pni-integration.js?v=8\"></script>\n"
