@@ -140,8 +140,12 @@ export default {
       return withSecurityHeaders(rewritten, "no-cache, must-revalidate");
     }
 
-    if (url.pathname === "/pni-integration.js") {
+    if (url.pathname === "/pni-integration.js" || url.pathname === "/pni-features.js") {
       return withSecurityHeaders(assetResponse, "public, max-age=300");
+    }
+
+    if (url.pathname === "/sw.js") {
+      return withSecurityHeaders(assetResponse, "no-cache, must-revalidate");
     }
 
     return withSecurityHeaders(assetResponse);

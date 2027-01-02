@@ -1031,6 +1031,19 @@
           var pinBtn = mc && mc.querySelector('button[onclick="openChangeMyPinModal()"]');
           if (pinBtn) pinBtn.classList.add('hidden');
         }
+        var mc2 = document.getElementById('modal-content');
+        var list2 = mc2 && mc2.querySelector('.divide-y');
+        if (list2 && window.PNI_FEATURES && !list2.querySelector('[data-pni-tools-entry]')) {
+          var tBtn = document.createElement('button');
+          tBtn.type = 'button';
+          tBtn.setAttribute('data-pni-tools-entry', '1');
+          tBtn.className = 'w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 text-left';
+          tBtn.innerHTML =
+            '<span class="flex items-center gap-2.5 font-semibold text-slate-800"><span aria-hidden="true">🧰</span>Alat QMS (Notifikasi, Foto, QR, Laporan ISO)</span>' +
+            '<span class="text-slate-400 text-xs">›</span>';
+          tBtn.onclick = function () { window.PNI_FEATURES.openToolsModal(); };
+          list2.insertBefore(tBtn, list2.firstChild);
+        }
         return r;
       };
     }

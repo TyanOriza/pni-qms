@@ -32,7 +32,10 @@ jobs:
           marker = "<!-- pni-permanent-integration -->"
           snippet = (
               "\n  <!-- pni-permanent-integration -->\n"
-              "  <script src=\"./pni-integration.js?v=7\"></script>\n"
+              "  <link rel=\"manifest\" href=\"./manifest.json\">\n"
+              "  <meta name=\"theme-color\" content=\"#0284c7\">\n"
+              "  <script src=\"./pni-integration.js?v=8\"></script>\n"
+              "  <script src=\"./pni-features.js?v=1\" defer></script>\n"
           )
 
           if marker in html or "pni-integration.js" in html:

@@ -1,0 +1,20 @@
+{
+  "name": "PNI-QMS — PT Putra Naga Indotama",
+  "short_name": "PNI-QMS",
+  "description": "Quality Management System ISO 9001:2015 PT Putra Naga Indotama",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0284c7",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/pni-icon.svg",
+      "sizes": "192x192 512x512 any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
