@@ -7,13 +7,14 @@ Konfigurasi integrasi **Supabase**, **Google AI Studio (Gemini)**, dan **Cloudfl
 1. **`pni-integration.js`**
    Bootstrap permanen sisi klien yang mengisi default koneksi (jika kosong) tanpa menimpa pengaturan khusus pengguna:
    - Supabase Project URL, Publishable Key, Workspace ID (`pni-main`), Auto-Sync (`true` pada inisialisasi awal)
-   - Google AI Studio melalui Supabase Edge Function `gemini-qms` (mode `edge`, model `gemini-2.5-flash`)
+   - Google AI Studio melalui Supabase Edge Function `gemini-qms` (mode `edge`, default model `gemini-3.5-flash-lite`)
    - Helper diagnostik di browser console: `PNI_INTEGRATION.status()`, `PNI_INTEGRATION.checkHealth()`, `PNI_INTEGRATION.resetDefaults()`
 
-2. **`supabase/functions/gemini-qms/index.ts`** (Supabase Edge Function v3)
+2. **`supabase/functions/gemini-qms/index.ts`** (Supabase Edge Function v4)
    - Proxy aman ke Google AI Studio (`GEMINI_API_KEY` tersimpan di Supabase Secrets)
    - Mendukung teks & **Vision/OCR** (`imageBase64` + `mimeType`)
-   - Validasi model, timeout 25 detik, dan penggabungan multi-part respons
+   - Validasi model, **auto-fallback** otomatis ke `gemini-3.5-flash-lite` bila model lama (seperti `gemini-2.5-flash`) ditolak Google AI Studio
+   - Timeout 25 detik dan penggabungan multi-part respons
    - Endpoint health check `GET /functions/v1/gemini-qms`
 
 3. **`worker.js` + `wrangler.jsonc`** (Cloudflare Workers)

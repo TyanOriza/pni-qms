@@ -3,7 +3,7 @@ const DEFAULT_ENV = {
   supabaseAnonKey: "sb_publishable_heFi3iUZpf1XdietorAaww_uh62F9Si",
   workspaceId: "pni-main",
   geminiEdgeUrl: "https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms",
-  geminiModel: "gemini-2.5-flash",
+  geminiModel: "gemini-3.5-flash-lite",
   mascotName: "Dark Hero",
 };
 

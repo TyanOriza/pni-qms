@@ -1,7 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"];
 const ALLOWED_MODELS = new Set([
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
   "gemini-2.5-flash",
   "gemini-2.5-pro",
   "gemini-2.0-flash",
@@ -34,6 +37,41 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function shouldFallbackModel(status: number, message: string): boolean {
+  const m = (message || "").toLowerCase();
+  return (
+    status === 404 ||
+    m.includes("no longer available") ||
+    m.includes("not found") ||
+    m.includes("deprecated") ||
+    m.includes("not supported")
+  );
+}
+
+async function callGemini(
+  apiKey: string,
+  model: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      }
+    );
+    const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+    return { ok: r.ok, status: r.status, data };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -45,11 +83,12 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({
       ok: true,
       service: "gemini-qms",
-      version: 3,
+      version: 4,
       hasApiKey: key.length > 0,
       defaultModel: DEFAULT_MODEL,
       supportedModels: Array.from(ALLOWED_MODELS),
       vision: true,
+      autoFallback: true,
     });
   }
 
@@ -77,7 +116,8 @@ Deno.serve(async (req: Request) => {
   }
 
   const requestedModel = typeof body.model === "string" ? body.model.trim() : "";
-  const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
+  const primaryModel = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
+  const candidates = [primaryModel, ...FALLBACK_MODELS.filter((m) => m !== primaryModel)];
 
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
 
@@ -107,44 +147,41 @@ Deno.serve(async (req: Request) => {
     payload.generationConfig = body.generationConfig;
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25000);
-
   try {
-    const r = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      }
-    );
+    let lastStatus = 500;
+    let lastErr = "Gemini API error";
 
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      return jsonResponse(
-        {
-          error: d?.error?.message || `Gemini API error (HTTP ${r.status})`,
+    for (const model of candidates) {
+      const res = await callGemini(key, model, payload);
+      if (res.ok) {
+        const cands = res.data?.candidates as Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }> | undefined;
+        const cand = cands?.[0];
+        const respParts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+        const text = respParts
+          .map((p) => (typeof p?.text === "string" ? p.text : ""))
+          .join("\n")
+          .trim();
+
+        return jsonResponse({
+          text,
           model,
-        },
-        r.status
-      );
+          requestedModel: requestedModel || DEFAULT_MODEL,
+          fallbackUsed: model !== (requestedModel || DEFAULT_MODEL),
+          finishReason: cand?.finishReason || null,
+          usage: res.data?.usageMetadata || null,
+        });
+      }
+
+      const errObj = res.data?.error as { message?: string } | undefined;
+      lastStatus = res.status;
+      lastErr = errObj?.message || `Gemini API error (HTTP ${res.status})`;
+
+      if (!shouldFallbackModel(res.status, lastErr)) {
+        return jsonResponse({ error: lastErr, model }, res.status);
+      }
     }
 
-    const cand = d?.candidates?.[0];
-    const respParts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
-    const text = respParts
-      .map((p: { text?: string }) => (typeof p?.text === "string" ? p.text : ""))
-      .join("\n")
-      .trim();
-
-    return jsonResponse({
-      text,
-      model,
-      finishReason: cand?.finishReason || null,
-      usage: d?.usageMetadata || null,
-    });
+    return jsonResponse({ error: lastErr, model: primaryModel }, lastStatus);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const isTimeout = msg.toLowerCase().includes("abort");
@@ -153,11 +190,9 @@ Deno.serve(async (req: Request) => {
         error: isTimeout
           ? "Timeout menghubungi Google AI Studio (lebih dari 25 detik)."
           : `Gagal menghubungi Gemini API: ${msg}`,
-        model,
+        model: primaryModel,
       },
       isTimeout ? 504 : 500
     );
-  } finally {
-    clearTimeout(timeout);
   }
 });

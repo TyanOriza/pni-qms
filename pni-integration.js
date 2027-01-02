@@ -23,7 +23,7 @@
     gemini: {
       mode: 'edge',
       edgeUrl: env.geminiEdgeUrl || 'https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms',
-      model: env.geminiModel || 'gemini-2.5-flash',
+      model: env.geminiModel || 'gemini-3.5-flash-lite',
       mascotName: env.mascotName || 'Dark Hero',
     },
   };

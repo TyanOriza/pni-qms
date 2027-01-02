@@ -15,7 +15,7 @@
     "SUPABASE_ANON_KEY": "sb_publishable_heFi3iUZpf1XdietorAaww_uh62F9Si",
     "SUPABASE_WORKSPACE_ID": "pni-main",
     "GEMINI_EDGE_URL": "https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms",
-    "GEMINI_MODEL": "gemini-2.5-flash",
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "AI_MASCOT_NAME": "Dark Hero"
   }
 }
