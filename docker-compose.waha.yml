@@ -1,0 +1,24 @@
+# WAHA Core (Gratis / Open-Source) untuk Bot Grup WhatsApp "@Chiko" PNI-QMS
+# Cara jalan:
+#   docker compose -f docker-compose.waha.yml up -d
+# Lalu buka http://localhost:3000/dashboard untuk scan QR nomor WA khusus bot.
+#
+# PENTING: Agar Supabase Edge Function bisa mengirim balasan balik ke WAHA,
+# WAHA_URL di Supabase Secrets harus berupa URL publik (mis. domain/tunnel HTTPS
+# dari Cloudflare Tunnel: cloudflared tunnel --url http://localhost:3000).
+
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: pni-qms-waha
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=WEBJS
+      - WAHA_DASHBOARD_ENABLED=true
+      - WHATSAPP_API_KEY=${WAHA_API_KEY:-ganti-dengan-api-key-acak}
+      - WHATSAPP_HOOK_URL=https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/wa-qms-bot
+      - WHATSAPP_HOOK_EVENTS=message
+    volumes:
+      - ./waha-sessions:/app/.sessions

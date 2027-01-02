@@ -20,15 +20,38 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 interface IncomingWa {
-  provider: "fonnte" | "wablas" | "generic";
+  provider: "waha" | "fonnte" | "wablas" | "generic";
   target: string; // group id or phone number to reply to
   sender: string; // individual sender
   senderName: string;
   message: string;
   isGroup: boolean;
+  session?: string;
+  ignoreReason?: string;
 }
 
 function parseIncomingPayload(body: Record<string, unknown>): IncomingWa {
+  // WAHA Core payload shape: { event, session, payload: { from, body, fromMe, participant, _data: { notifyName } } }
+  if (body.payload && typeof body.payload === "object" && ("event" in body || "session" in body)) {
+    const ev = String(body.event || "");
+    const p = body.payload as Record<string, unknown>;
+    const from = String(p.from || p.chatId || "").trim();
+    const dataObj = (p._data && typeof p._data === "object") ? p._data as Record<string, unknown> : {};
+    let ignoreReason: string | undefined;
+    if (ev && ev !== "message") ignoreReason = `event_${ev}`;
+    else if (p.fromMe === true) ignoreReason = "from_me";
+    return {
+      provider: "waha",
+      target: from,
+      sender: String(p.participant || p.author || from).trim(),
+      senderName: String(dataObj.notifyName || p.notifyName || p.pushName || "rekan tim").trim(),
+      message: String(p.body || p.text || "").trim(),
+      isGroup: from.includes("@g.us"),
+      session: String(body.session || "default").trim(),
+      ignoreReason,
+    };
+  }
+
   // Wablas payload shape: { phone, message, pushName, sender, group_id, isGroup }
   const isWablas = "isGroup" in body || "group_id" in body || "pushName" in body;
   if (isWablas) {
@@ -195,9 +218,28 @@ async function sendReplyToGateway(
   incoming: IncomingWa,
   replyText: string
 ): Promise<{ sent: boolean; provider: string; detail?: string }> {
+  const wahaUrl = (Deno.env.get("WAHA_URL") || "").replace(/\/+$/, "");
+  const wahaApiKey = Deno.env.get("WAHA_API_KEY") || "";
+  const wahaSession = incoming.session || Deno.env.get("WAHA_SESSION") || "default";
   const fonnteToken = Deno.env.get("FONNTE_TOKEN") || "";
   const wablasToken = Deno.env.get("WABLAS_TOKEN") || "";
   const wablasDomain = (Deno.env.get("WABLAS_DOMAIN") || "https://pati.wablas.com").replace(/\/+$/, "");
+
+  if (wahaUrl && (incoming.provider === "waha" || (!fonnteToken && !wablasToken))) {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (wahaApiKey) headers["X-Api-Key"] = wahaApiKey;
+    const r = await fetch(`${wahaUrl}/api/sendText`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: wahaSession,
+        chatId: incoming.target,
+        text: replyText,
+      }),
+    });
+    const detail = await r.text().catch(() => "");
+    return { sent: r.ok, provider: "waha", detail: detail.slice(0, 300) };
+  }
 
   if (incoming.provider === "wablas" && wablasToken) {
     const r = await fetch(`${wablasDomain}/api/send-message`, {
@@ -240,12 +282,13 @@ async function sendReplyToGateway(
     return { sent: r.ok, provider: "wablas", detail: detail.slice(0, 300) };
   }
 
-  return { sent: false, provider: "none", detail: "FONNTE_TOKEN / WABLAS_TOKEN belum diset di Supabase Secrets." };
+  return { sent: false, provider: "none", detail: "WAHA_URL / FONNTE_TOKEN / WABLAS_TOKEN belum diset di Supabase Secrets." };
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
+  const hasWaha = Boolean(Deno.env.get("WAHA_URL"));
   const hasFonnte = Boolean(Deno.env.get("FONNTE_TOKEN"));
   const hasWablas = Boolean(Deno.env.get("WABLAS_TOKEN"));
   const hasSecret = Boolean(Deno.env.get("WA_WEBHOOK_SECRET"));
@@ -255,9 +298,10 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({
       ok: true,
       service: "wa-qms-bot",
+      version: 2,
       botName: BOT_NAME,
       trigger: "@Chiko",
-      providersConfigured: { fonnte: hasFonnte, wablas: hasWablas },
+      providersConfigured: { waha: hasWaha, fonnte: hasFonnte, wablas: hasWablas },
       webhookSecretEnabled: hasSecret,
       groupAllowlistEnabled: allowedGroupsRaw.length > 0,
       workspaceId: WORKSPACE_ID,
@@ -292,6 +336,10 @@ Deno.serve(async (req: Request) => {
   }
 
   const incoming = parseIncomingPayload(body);
+
+  if (incoming.ignoreReason) {
+    return jsonResponse({ ok: true, ignored: true, reason: incoming.ignoreReason });
+  }
 
   // Ignore messages without @Chiko trigger
   if (!TRIGGER_REGEX.test(incoming.message)) {
