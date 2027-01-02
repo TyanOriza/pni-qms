@@ -4649,7 +4649,13 @@ function navigate(view) {
   };
   if (groupMap[view]) toggleNavGroup(groupMap[view], true);
   document.querySelectorAll('.nav-item').forEach(b => {
-    b.classList.toggle('active', b.dataset.view === view);
+    const isMatch = b.dataset.view === view;
+    if (isMatch && view === 'compliance' && b.dataset.compNav) {
+      const activeComp = window.__compActiveNav || (window.__compTab === 'Residu' ? 'Residu' : 'all');
+      b.classList.toggle('active', b.dataset.compNav === activeComp);
+    } else {
+      b.classList.toggle('active', isMatch);
+    }
   });
   const [title, sub] = PAGE_META[view] || ['PNI-QMS', 'Quality Management System'];
   document.getElementById('page-title').textContent = title;
