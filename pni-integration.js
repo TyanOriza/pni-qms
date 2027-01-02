@@ -362,29 +362,7 @@
     if (!silent) notify('Selamat datang, ' + (getProfileDisplayName(profile, user) || roleId), 'success');
   }
 
-  async function handleGoogleLogin() {
-    if (__authBusy) return false;
-    var sb = getSbBase();
-    __authBusy = true;
-    __authMsg = '';
-    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
-    try {
-      var settings = await sbAuthRequest('/settings');
-      if (!settings || !settings.external || !settings.external.google) {
-        throw new Error('Login Google belum diaktifkan oleh Administrator di Supabase (Auth → Providers → Google). Sementara pakai email dulu ya.');
-      }
-      window.location.href =
-        sb.url + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(getRedirectUrl());
-    } catch (e) {
-      __authBusy = false;
-      __authMsg = e.message;
-      __authMsgType = 'error';
-      if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
-    }
-    return false;
-  }
-
-  // Tangkap token dari redirect Supabase (Google OAuth, konfirmasi email, reset password)
+  // Tangkap token dari redirect Supabase (konfirmasi email, reset password)
   var __pendingOAuth = null;
   function captureAuthRedirect() {
     try {
@@ -592,16 +570,6 @@
     return false;
   }
 
-  function googleButtonHtml(label) {
-    return (
-      '<div class="flex items-center gap-2 my-3 text-[10px] uppercase tracking-wider text-slate-400"><span class="flex-1 h-px bg-slate-200"></span>atau<span class="flex-1 h-px bg-slate-200"></span></div>' +
-      '<button type="button" onclick="window.PNI_INTEGRATION.handleGoogleLogin()" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold shadow-xs transition flex items-center justify-center gap-2 disabled:opacity-60">' +
-        '<svg class="w-4 h-4" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>' +
-        esc(label || 'Masuk dengan Google') +
-      '</button>'
-    );
-  }
-
   function getLoginTab() {
     try {
       var t = localStorage.getItem(AUTH_MODE_KEY);
@@ -673,8 +641,7 @@
           '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition disabled:opacity-60" style="background:var(--pni-accent,#0284c7);">' +
             (__authBusy ? 'Memproses...' : 'Masuk dengan Email') +
           '</button>' +
-        '</form>' +
-        googleButtonHtml('Masuk dengan Google');
+        '</form>';
     } else if (__authSubTab === 'signup') {
       formHtml =
         '<form onsubmit="return window.PNI_INTEGRATION.handleEmailSignup(event)" class="space-y-3">' +
@@ -709,8 +676,7 @@
           '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition disabled:opacity-60">' +
             (__authBusy ? 'Mendaftarkan...' : 'Daftar Akun Baru') +
           '</button>' +
-        '</form>' +
-        googleButtonHtml('Daftar / Masuk dengan Google');
+        '</form>';
     } else {
       formHtml =
         '<form onsubmit="return window.PNI_INTEGRATION.handleForgotPassword(event)" class="space-y-3">' +
@@ -1097,7 +1063,7 @@
   }
 
   window.PNI_INTEGRATION = {
-    version: '2.3.0',
+    version: '2.3.1',
     source: env.viaWorker ? 'cloudflare-worker' : 'static-script',
     defaults: DEFAULTS,
     setLoginTab: setLoginTab,
@@ -1118,7 +1084,6 @@
     handleEmailLogin: handleEmailLogin,
     handleEmailSignup: handleEmailSignup,
     handleForgotPassword: handleForgotPassword,
-    handleGoogleLogin: handleGoogleLogin,
     openProfileModal: openProfileModal,
     submitProfileForm: submitProfileForm,
     submitNewPassword: submitNewPassword,
