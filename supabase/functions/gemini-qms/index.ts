@@ -37,6 +37,18 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function buildFriendlyPersona(mascotName: string): string {
+  const name = mascotName.trim() || "Dark Hero";
+  return [
+    `Kamu adalah ${name}, partner kerja sekaligus asisten AI PNI-QMS di PT Putra Naga Indotama (industri flexible packaging, ISO 9001:2015).`,
+    `Gaya bicara wajib:`,
+    `- Selalu sebut namamu sendiri ("${name}" atau "aku, ${name}") secara natural saat menyapa atau menjawab (jangan kaku).`,
+    `- Pakai bahasa Indonesia yang santai, asik, hangat, akrab, dan bersahabat — kayak ngobrol sama rekan kerja satu tim yang jago QC & R&D.`,
+    `- Hindari gaya AI generik/robotik seperti "Tentu! Berikut adalah...", "Sebagai asisten AI...", "Semoga membantu!", atau kalimat pembuka/penutup yang kaku.`,
+    `- Tetap akurat, praktis, dan to-the-point; jangan pernah mengarang angka yang tidak ada di konteks data.`,
+  ].join("\n");
+}
+
 function shouldFallbackModel(status: number, message: string): boolean {
   const m = (message || "").toLowerCase();
   return (
@@ -83,12 +95,13 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({
       ok: true,
       service: "gemini-qms",
-      version: 4,
+      version: 5,
       hasApiKey: key.length > 0,
       defaultModel: DEFAULT_MODEL,
       supportedModels: Array.from(ALLOWED_MODELS),
       vision: true,
       autoFallback: true,
+      persona: "casual-friendly-id",
     });
   }
 
@@ -119,12 +132,17 @@ Deno.serve(async (req: Request) => {
   const primaryModel = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
   const candidates = [primaryModel, ...FALLBACK_MODELS.filter((m) => m !== primaryModel)];
 
+  const isVisionRequest = typeof body.imageBase64 === "string" && body.imageBase64.trim().length > 0;
+  const mascotName = typeof body.mascotName === "string" && body.mascotName.trim()
+    ? body.mascotName.trim()
+    : "Dark Hero";
+
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
 
-  if (typeof body.imageBase64 === "string" && body.imageBase64.trim().length > 0) {
+  if (isVisionRequest) {
     const rawMime = typeof body.mimeType === "string" ? body.mimeType.trim().toLowerCase() : "image/jpeg";
     const mimeType = ALLOWED_IMAGE_MIME.has(rawMime) ? rawMime : "image/jpeg";
-    const cleanBase64 = body.imageBase64.trim().replace(/^data:[^;]+;base64,/, "");
+    const cleanBase64 = (body.imageBase64 as string).trim().replace(/^data:[^;]+;base64,/, "");
     parts.push({
       inlineData: {
         mimeType,
@@ -140,6 +158,11 @@ Deno.serve(async (req: Request) => {
   if (typeof body.systemInstruction === "string" && body.systemInstruction.trim().length > 0) {
     payload.systemInstruction = {
       parts: [{ text: body.systemInstruction.trim() }],
+    };
+  } else if (!isVisionRequest) {
+    // Only apply conversational persona for chat/text requests, never for strict OCR JSON extraction
+    payload.systemInstruction = {
+      parts: [{ text: buildFriendlyPersona(mascotName) }],
     };
   }
 

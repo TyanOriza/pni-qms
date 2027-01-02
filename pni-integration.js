@@ -314,7 +314,12 @@
           '</div>' +
           '<div>' +
             '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Password</label>' +
-            '<input id="pni-auth-password" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+            '<div class="relative">' +
+              '<input id="pni-auth-password" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+              '<button type="button" onclick="window.PNI_INTEGRATION.togglePassword(\'pni-auth-password\', this)" aria-label="Lihat password" title="Lihat / sembunyikan password" class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700">' +
+                '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>' +
+              '</button>' +
+            '</div>' +
           '</div>' +
           buildAuthMessageHtml() +
           '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition disabled:opacity-60" style="background:var(--pni-accent,#0284c7);">' +
@@ -340,7 +345,15 @@
           '</div>' +
           '<div>' +
             '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Password</label>' +
-            '<input id="pni-auth-password" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+            '<div class="relative">' +
+              '<input id="pni-auth-password" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-3.5 py-2 pr-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+              '<button type="button" onclick="window.PNI_INTEGRATION.togglePassword(\'pni-auth-password\', this)" aria-label="Lihat password" title="Lihat / sembunyikan password" class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700">' +
+                '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>' +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-relaxed">' +
+            'Setelah mendaftar, silakan cek kotak masuk atau folder spam untuk <b>konfirmasi email Anda</b> sebelum masuk.' +
           '</div>' +
           buildAuthMessageHtml() +
           '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition disabled:opacity-60">' +
@@ -519,11 +532,34 @@
               '</div>' +
               '<form onsubmit="return window.PNI_INTEGRATION.handleLocalPinLogin(event)" class="space-y-3">' +
                 '<div><label for="pni-local-pin-input" class="block text-xs font-semibold text-slate-600 mb-1.5">Masukkan PIN / Password Akun</label>' +
-                '<input id="pni-local-pin-input" type="password" autocomplete="current-password" required placeholder="Masukkan PIN lokal..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" /></div>' +
+                '<div class="relative">' +
+                  '<input id="pni-local-pin-input" type="password" autocomplete="current-password" required placeholder="Masukkan PIN lokal..." class="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+                  '<button type="button" onclick="window.PNI_INTEGRATION.togglePassword(\'pni-local-pin-input\', this)" aria-label="Lihat PIN" title="Lihat / sembunyikan PIN" class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700">' +
+                    '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>' +
+                  '</button>' +
+                '</div></div>' +
                 (errorMsg ? '<div class="text-xs font-semibold text-rose-600">' + esc(errorMsg) + '</div>' : '') +
                 '<button type="submit" class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition" style="background:var(--pni-accent,#0284c7);">Masuk</button>' +
               '</form>';
           }
+        }
+        // Also ensure eye toggle exists when index.html itself renders #pni-local-pin-input
+        var localPinInp = sheet.querySelector('#pni-local-pin-input');
+        if (localPinInp && !localPinInp.parentElement.querySelector('[data-pni-eye-btn]')) {
+          var wrap = document.createElement('div');
+          wrap.className = 'relative';
+          localPinInp.classList.add('pr-11');
+          localPinInp.parentElement.insertBefore(wrap, localPinInp);
+          wrap.appendChild(localPinInp);
+          var eyeBtn = document.createElement('button');
+          eyeBtn.type = 'button';
+          eyeBtn.setAttribute('data-pni-eye-btn', '1');
+          eyeBtn.setAttribute('aria-label', 'Lihat PIN');
+          eyeBtn.title = 'Lihat / sembunyikan PIN';
+          eyeBtn.className = 'absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700';
+          eyeBtn.innerHTML = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+          eyeBtn.onclick = function () { window.PNI_INTEGRATION.togglePassword('pni-local-pin-input', eyeBtn); };
+          wrap.appendChild(eyeBtn);
         }
         if (!sheet.querySelector('[data-pni-login-tabs]')) {
           var switcher = document.createElement('div');
@@ -550,27 +586,64 @@
       };
     }
 
-    // 3. Wrap callGeminiProxyOrLocal to retry via Worker /api/ai proxy if direct Edge call fails
+    // 3. Wrap callGeminiProxyOrLocal to inject friendly non-generic persona + mascot name
+    //    and auto-fallback to Worker /api/ai proxy if direct Edge call fails
     if (typeof window.callGeminiProxyOrLocal === 'function') {
       var origCallGemini = window.callGeminiProxyOrLocal;
       window.callGeminiProxyOrLocal = async function (promptText) {
         ensureGeminiConfig();
+        var cfg = readJson(GEMINI_CFG_KEY) || DEFAULTS.gemini;
+        var mascot = (typeof window.getAiMascotName === 'function' ? window.getAiMascotName() : cfg.mascotName) || DEFAULTS.gemini.mascotName;
+        var persona =
+          'Kamu adalah ' + mascot + ', partner kerja sekaligus asisten AI PNI-QMS di PT Putra Naga Indotama (flexible packaging, ISO 9001:2015).\n' +
+          'Gaya bicara wajib:\n' +
+          '- Selalu sebut namamu sendiri ("' + mascot + '" atau "aku, ' + mascot + '") secara natural.\n' +
+          '- Pakai bahasa Indonesia yang santai, asik, hangat, akrab, dan bersahabat — kayak ngobrol sama rekan kerja satu tim yang paham QC & R&D.\n' +
+          '- Hindari kalimat AI generik/kaku seperti "Tentu! Berikut adalah...", "Sebagai asisten AI...", atau "Semoga membantu!".\n' +
+          '- Tetap akurat, praktis, dan to-the-point; jangan mengarang angka di luar konteks.';
+
+        var qmsCtx = typeof window.buildQmsAiContext === 'function' ? window.buildQmsAiContext() : '';
+        var extraCtx = typeof window.buildExtraQmsAiContext === 'function' ? window.buildExtraQmsAiContext() : '';
+        var histTxt = (window.__aiChatHistory || []).slice(-6).map(function (m) {
+          return (m.role === 'user' ? 'User' : mascot) + ': ' + String(m.text || '').slice(0, 500);
+        }).join('\n');
+        var fullPrompt =
+          (qmsCtx ? qmsCtx + '\n' : '') +
+          (extraCtx ? extraCtx + '\n' : '') +
+          (histTxt ? '\nOBROLAN SEBELUMNYA:\n' + histTxt + '\n' : '') +
+          '\nPESAN PENGGUNA:\n' + String(promptText || '');
+
+        if (cfg.mode === 'apikey' && cfg.apiKey && String(cfg.apiKey).trim()) {
+          return origCallGemini(promptText);
+        }
+
+        var payload = JSON.stringify({
+          prompt: fullPrompt,
+          model: cfg.model || DEFAULTS.gemini.model,
+          mascotName: mascot,
+          systemInstruction: persona,
+        });
+
         try {
-          return await origCallGemini(promptText);
-        } catch (err) {
-          var isHosted = /^https?:$/.test(window.location.protocol);
-          if (!isHosted || (err && err.message === 'NO_CONFIG')) throw err;
-          var res = await fetch(DEFAULTS.gemini.proxyUrl, {
+          var res = await fetch(cfg.edgeUrl || DEFAULTS.gemini.edgeUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              prompt: String(promptText || ''),
-              model: DEFAULTS.gemini.model,
-            }),
+            body: payload,
           });
-          if (!res.ok) throw err;
+          if (!res.ok) throw new Error('HTTP ' + res.status);
           var data = await res.json();
           return data.text || data.reply || data.output || JSON.stringify(data);
+        } catch (err) {
+          var isHosted = /^https?:$/.test(window.location.protocol);
+          if (!isHosted) throw err;
+          var proxyRes = await fetch(DEFAULTS.gemini.proxyUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+          });
+          if (!proxyRes.ok) throw err;
+          var proxyData = await proxyRes.json();
+          return proxyData.text || proxyData.reply || proxyData.output || JSON.stringify(proxyData);
         }
       };
     }
@@ -612,11 +685,24 @@
   }
 
   window.PNI_INTEGRATION = {
-    version: '2.1.0',
+    version: '2.2.0',
     source: env.viaWorker ? 'cloudflare-worker' : 'static-script',
     defaults: DEFAULTS,
     setLoginTab: setLoginTab,
     setAuthSubTab: setAuthSubTab,
+    togglePassword: function (inputId, btnEl) {
+      var inp = document.getElementById(inputId);
+      if (!inp) return;
+      var show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      if (btnEl) {
+        btnEl.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Lihat password');
+        btnEl.innerHTML = show
+          ? '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>'
+          : '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+      }
+      inp.focus();
+    },
     handleEmailLogin: handleEmailLogin,
     handleEmailSignup: handleEmailSignup,
     handleForgotPassword: handleForgotPassword,
