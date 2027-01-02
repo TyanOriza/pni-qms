@@ -460,6 +460,72 @@
     );
   }
 
+  function renderAvatarPreviewEl(avatar, initials) {
+    var box = document.getElementById('pni-prof-avatar-preview');
+    if (!box) return;
+    box.innerHTML = avatar
+      ? '<img src="' + esc(avatar) + '" alt="" class="w-12 h-12 rounded-2xl object-cover" referrerpolicy="no-referrer" />'
+      : '<div class="w-12 h-12 rounded-2xl bg-sky-600 text-white font-extrabold flex items-center justify-center">' + esc(initials || '?') + '</div>';
+  }
+
+  function handleProfilePhotoChange(inputEl) {
+    var file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    if (!/^image\//i.test(file.type || '')) {
+      setProfileMsg('Pilih file gambar (JPG, PNG, atau WebP).', 'error');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setProfileMsg('Ukuran foto maksimal 8 MB.', 'error');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var size = 256;
+          var canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          var ctx = canvas.getContext('2d');
+          var sw = img.width;
+          var sh = img.height;
+          var side = Math.min(sw, sh);
+          var sx = (sw - side) / 2;
+          var sy = (sh - side) / 2;
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+          var dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          var hidden = document.getElementById('pni-prof-avatar');
+          if (hidden) hidden.value = dataUrl;
+          renderAvatarPreviewEl(dataUrl, '');
+          var rmBtn = document.getElementById('pni-prof-avatar-clear');
+          if (rmBtn) rmBtn.classList.remove('hidden');
+          setProfileMsg('Foto siap disimpan — klik "Simpan Profil".', 'success');
+        } catch (_e) {
+          setProfileMsg('Gagal memproses foto. Coba foto lain.', 'error');
+        }
+      };
+      img.onerror = function () {
+        setProfileMsg('File gambar tidak bisa dibaca.', 'error');
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function clearProfilePhoto() {
+    var hidden = document.getElementById('pni-prof-avatar');
+    if (hidden) hidden.value = '';
+    var fileInp = document.getElementById('pni-prof-avatar-file');
+    if (fileInp) fileInp.value = '';
+    var nameEl = document.getElementById('pni-prof-name');
+    var initials = ((nameEl && nameEl.value) || '?').slice(0, 2).toUpperCase();
+    renderAvatarPreviewEl('', initials);
+    var rmBtn = document.getElementById('pni-prof-avatar-clear');
+    if (rmBtn) rmBtn.classList.add('hidden');
+  }
+
   async function openProfileModal() {
     if (typeof window.openModal !== 'function') return;
     var session = getAuthSession() || {};
@@ -469,21 +535,31 @@
     var provider = (user.app_metadata && user.app_metadata.provider) || 'email';
     var roleId = resolveRoleId(user, profile);
     var avatar = profile.avatar_url || (user.user_metadata && (user.user_metadata.avatar_url || user.user_metadata.picture)) || '';
+    var initials = (getProfileDisplayName(profile, user) || '?').slice(0, 2).toUpperCase();
     var body =
       '<form id="pni-profile-form" onsubmit="return window.PNI_INTEGRATION.submitProfileForm(event)" class="space-y-3 text-sm">' +
         '<div class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">' +
-          (avatar
-            ? '<img src="' + esc(avatar) + '" alt="" class="w-12 h-12 rounded-2xl object-cover" referrerpolicy="no-referrer" />'
-            : '<div class="w-12 h-12 rounded-2xl bg-sky-600 text-white font-extrabold flex items-center justify-center">' + esc((getProfileDisplayName(profile, user) || '?').slice(0, 2).toUpperCase()) + '</div>') +
-          '<div class="min-w-0">' +
+          '<div id="pni-prof-avatar-preview" class="shrink-0">' +
+            (avatar
+              ? '<img src="' + esc(avatar) + '" alt="" class="w-12 h-12 rounded-2xl object-cover" referrerpolicy="no-referrer" />'
+              : '<div class="w-12 h-12 rounded-2xl bg-sky-600 text-white font-extrabold flex items-center justify-center">' + esc(initials) + '</div>') +
+          '</div>' +
+          '<div class="min-w-0 flex-1">' +
             '<div class="font-bold text-slate-900 truncate">' + esc(getProfileDisplayName(profile, user)) + '</div>' +
-            '<div class="text-[11px] text-slate-500 truncate">Masuk via ' + esc(provider === 'google' ? 'Google' : 'Email') + '</div>' +
+            '<div class="text-[11px] text-slate-500 truncate mb-1.5">Masuk via ' + esc(provider === 'google' ? 'Google' : 'Email') + '</div>' +
+            '<div class="flex flex-wrap items-center gap-1.5">' +
+              '<label class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1">' +
+                '<input id="pni-prof-avatar-file" type="file" accept="image/*" class="hidden" onchange="window.PNI_INTEGRATION.handleProfilePhotoChange(this)" />' +
+                'Upload Foto' +
+              '</label>' +
+              '<button type="button" id="pni-prof-avatar-clear" onclick="window.PNI_INTEGRATION.clearProfilePhoto()" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-semibold ' + (avatar ? '' : 'hidden') + '">Hapus</button>' +
+            '</div>' +
           '</div>' +
         '</div>' +
+        '<input id="pni-prof-avatar" type="hidden" value="' + esc(profile.avatar_url || '') + '" />' +
         inputHtml('pni-prof-name', 'Nama Lengkap', profile.full_name || '', 'text', 'Nama lengkap kamu', 'required maxlength="120"') +
         inputHtml('pni-prof-phone', 'No. HP / WhatsApp', profile.phone || '', 'tel', '08xxxxxxxxxx', 'maxlength="30"') +
         inputHtml('pni-prof-job', 'Jabatan', profile.job_title || '', 'text', 'Contoh: Supervisor QC', 'maxlength="80"') +
-        inputHtml('pni-prof-avatar', 'URL Foto Profil (opsional)', profile.avatar_url || '', 'url', 'https://...', 'maxlength="500"') +
         inputHtml('pni-prof-email', 'Email', user.email || profile.email || '', 'email', '', 'disabled') +
         '<div>' +
           inputHtml('pni-prof-role', 'Role / Bagian', ROLE_LABELS[roleId] || roleId, 'text', '', 'disabled') +
@@ -1063,7 +1139,7 @@
   }
 
   window.PNI_INTEGRATION = {
-    version: '2.3.1',
+    version: '2.4.0',
     source: env.viaWorker ? 'cloudflare-worker' : 'static-script',
     defaults: DEFAULTS,
     setLoginTab: setLoginTab,
@@ -1087,6 +1163,8 @@
     openProfileModal: openProfileModal,
     submitProfileForm: submitProfileForm,
     submitNewPassword: submitNewPassword,
+    handleProfilePhotoChange: handleProfilePhotoChange,
+    clearProfilePhoto: clearProfilePhoto,
     handleLocalPinLogin: function (ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       var inp = document.getElementById('pni-local-pin-input');

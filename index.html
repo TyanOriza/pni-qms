@@ -3304,7 +3304,7 @@ html.dark .pni-kbd-hint {
   <style id="dwg-print-page-style"></style>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
   <!-- pni-permanent-integration -->
-  <script src="./pni-integration.js?v=6"></script>
+  <script src="./pni-integration.js?v=7"></script>
 </head>
 <body class="m-0 p-0 bg-slate-100 text-slate-800 antialiased overflow-x-clip">
 
@@ -11272,19 +11272,6 @@ function renderRequests(el) {
           </div>
         </div>
 
-        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-bold text-slate-700 uppercase tracking-wide text-[11px]">Bill of Material (BOM)</span>
-            <button type="button" onclick="addReqBomRow('req-bom-tbody')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold">+ Tambah Material</button>
-          </div>
-          <div class="overflow-x-auto bg-white border border-slate-200 rounded-lg">
-            <table class="w-full text-left">
-              <thead class="bg-slate-100 text-slate-600 text-[10px] uppercase"><tr><th class="p-1.5">Material / Substrat</th><th class="p-1.5">Spesifikasi</th><th class="p-1.5">Supplier</th><th class="p-1.5 text-right">Qty Est.</th><th class="p-1.5">Unit</th><th class="p-1.5 w-8"></th></tr></thead>
-              <tbody id="req-bom-tbody" class="divide-y divide-slate-100"></tbody>
-            </table>
-          </div>
-        </div>
-
         <div><label class="block font-semibold text-slate-600 mb-1">Instruksi Kerja / Catatan Khusus SPK</label><input name="notes" placeholder="Misal: Pakai Seal Lock standing pouch, warna acuan Pantone 186 C, kirim 20 pcs ke customer..." class="w-full px-3 py-2 border rounded-lg"/></div>
 
         <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-2"><i data-lucide="file-plus-2" class="w-4 h-4"></i><span>Terbitkan Memo Permintaan Sampel</span></button></div>
@@ -11345,10 +11332,6 @@ function renderRequests(el) {
       </div>
     </div>
   `;
-  // Pre-seed 2 helpful BOM rows
-  addReqBomRow('req-bom-tbody', { material: 'PET 12 / OPP 20', spec: 'Corona In', supplier: 'Supplier Film', qty: '100', unit: 'meter' });
-  addReqBomRow('req-bom-tbody', { material: 'Adhesive / LLDPE', spec: 'Sealant Layer', supplier: 'PNI / Weeton', qty: '100', unit: 'meter' });
-
   document.getElementById('req-form').addEventListener('submit', e => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -11368,7 +11351,7 @@ function renderRequests(el) {
       sampleFormOther: String(fd.get('sampleFormOther') || '').trim(),
       qty: Number(fd.get('qty') || 0), qtyUnit: fd.get('qtyUnit') || 'pcs',
       processes: procs.length ? procs : ['Printing','Laminasi','Slitting','Bag Making'],
-      bom: collectReqBomRows('req-bom-tbody'),
+      bom: [],
       notes: fd.get('notes'),
       targetDate: fd.get('targetDate'), pic: fd.get('pic'),
       priority: fd.get('priority'),
@@ -15561,28 +15544,8 @@ function previewRequest(id) {
         </div>
       </div>
 
-      <div class="border border-slate-300 rounded-xl overflow-hidden">
-        <div class="bg-slate-900 text-white px-3 py-1.5 font-bold uppercase tracking-wide text-[11px]">C. Bill of Material (BOM)</div>
-        <table class="w-full text-left bg-white">
-          <thead class="bg-slate-100 text-slate-600 text-[10px] uppercase border-b border-slate-200">
-            <tr><th class="p-2 w-8 text-center">No</th><th class="p-2">Material / Substrat</th><th class="p-2">Spesifikasi</th><th class="p-2">Supplier</th><th class="p-2 text-right">Qty Est.</th><th class="p-2">Unit</th></tr>
-          </thead>
-          <tbody class="divide-y divide-slate-200">
-            ${bom.length ? bom.map((b, i) => `
-              <tr>
-                <td class="p-2 text-center">${i+1}</td>
-                <td class="p-2 font-semibold">${escapeHtml(b.material)}</td>
-                <td class="p-2">${escapeHtml(b.spec || '-')}</td>
-                <td class="p-2">${escapeHtml(b.supplier || '-')}</td>
-                <td class="p-2 text-right font-mono-tech font-bold">${escapeHtml(b.qty || '-')}</td>
-                <td class="p-2">${escapeHtml(b.unit || '')}</td>
-              </tr>`).join('') : `<tr><td colspan="6" class="p-3 text-center text-slate-400 italic">Belum ada rincian BOM — klik Edit untuk menambahkan material.</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-
       <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-        <div class="text-[10px] font-bold text-amber-900 uppercase mb-1">D. Instruksi Kerja / Catatan Khusus</div>
+        <div class="text-[10px] font-bold text-amber-900 uppercase mb-1">C. Instruksi Kerja / Catatan Khusus</div>
         <div class="text-slate-800 whitespace-pre-line">${escapeHtml(r.notes || 'Ikuti standar parameter TDS / SOP PT Putra Naga Indotama.')}</div>
       </div>
 
@@ -15645,18 +15608,12 @@ function openEditRequestModal(id) {
           ${['Printing','Laminasi','Slitting','Bag Making'].map(p => `<label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border cursor-pointer font-semibold"><input type="checkbox" name="processes" value="${p}" ${procs.includes(p)?'checked':''}/><span>${p}</span></label>`).join('')}
         </div>
       </div>
-      <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-        <div class="flex items-center justify-between"><span class="font-bold text-slate-700 text-[11px]">Bill of Material (BOM)</span><button type="button" onclick="addReqBomRow('edit-req-bom-tbody')" class="px-2 py-0.5 rounded bg-sky-600 text-white text-[10px] font-semibold">+ Baris</button></div>
-        <div class="overflow-x-auto bg-white border rounded-lg"><table class="w-full text-left"><thead class="bg-slate-100 text-[10px] text-slate-600"><tr><th class="p-1.5">Material</th><th class="p-1.5">Spec</th><th class="p-1.5">Supplier</th><th class="p-1.5 text-right">Qty</th><th class="p-1.5">Unit</th><th class="p-1.5 w-6"></th></tr></thead><tbody id="edit-req-bom-tbody" class="divide-y"></tbody></table></div>
-      </div>
       <div><label class="block font-semibold mb-1">Instruksi Kerja / Catatan</label><input name="notes" value="${escapeHtml(r.notes || '')}" class="w-full px-3 py-1.5 border rounded-lg"/></div>
     </form>
   `, `
     <button onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Batal</button>
     <button onclick="saveEditRequest('${escapeHtml(r.id)}')" class="px-4 py-2 rounded-lg bg-sky-600 text-white text-xs font-semibold">Simpan Perubahan</button>
   `);
-  const existingBom = Array.isArray(r.bom) && r.bom.length ? r.bom : [{}];
-  existingBom.forEach(b => addReqBomRow('edit-req-bom-tbody', b));
 }
 
 function saveEditRequest(id) {
@@ -15681,7 +15638,6 @@ function saveEditRequest(id) {
     qty: Number(fd.get('qty') || 0),
     qtyUnit: fd.get('qtyUnit') || 'pcs',
     processes: procs.length ? procs : ['Printing','Laminasi','Slitting','Bag Making'],
-    bom: collectReqBomRows('edit-req-bom-tbody'),
     notes: fd.get('notes'), targetDate: fd.get('targetDate'),
     pic: fd.get('pic'),
     status: (nextSpk && nextStatus === 'Menunggu SPK PPIC') ? 'Dijadwalkan' : nextStatus,
@@ -16995,7 +16951,7 @@ function buildAiChatThreadHtml(quickChips) {
       </div>` : '';
     return `
       <div class="flex items-start gap-2">
-        <span class="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-extrabold shadow-xs">AI</span>
+        <span class="pni-ai-mascot shrink-0 mt-0.5" style="--mascot-size:26px;" aria-hidden="true"><span class="pni-ai-eyes"><span class="pni-ai-eye"></span><span class="pni-ai-eye"></span></span></span>
         <div class="max-w-[86%] rounded-2xl rounded-tl-sm bg-white border border-slate-200 px-3.5 py-2.5 shadow-xs text-slate-700">
           <div class="flex items-center justify-between gap-3 mb-1">
             <span class="text-[10px] font-bold text-slate-500">${escapeHtml(getAiMascotName())}${m.source ? ` · ${escapeHtml(m.source)}` : ''}</span>
@@ -17010,7 +16966,7 @@ function buildAiChatThreadHtml(quickChips) {
       </div>`;
   }).join('') + (window.__aiBusy ? `
     <div class="flex items-start gap-2">
-      <span class="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-extrabold">AI</span>
+      <span class="pni-ai-mascot is-thinking shrink-0 mt-0.5" style="--mascot-size:26px;" aria-hidden="true"><span class="pni-ai-eyes"><span class="pni-ai-eye"></span><span class="pni-ai-eye"></span></span></span>
       <div class="rounded-2xl rounded-tl-sm bg-white border border-slate-200 px-3.5 py-2.5 shadow-xs flex items-center gap-1.5 text-sky-700 text-xs font-medium">
         <span class="w-1.5 h-1.5 rounded-full bg-sky-500 animate-bounce"></span>
         <span class="w-1.5 h-1.5 rounded-full bg-sky-500 animate-bounce" style="animation-delay:0.15s"></span>
