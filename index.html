@@ -3261,8 +3261,48 @@ html.dark .pni-kbd-hint {
   border-color: #475569;
   color: #e2e8f0;
 }
+
+/* ==================== PDF PREVIEW & INLINE EDITOR ==================== */
+#pni-pdf-editor-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+}
+#pni-pdf-editor-stage {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  border-radius: 6px;
+  padding: 18px 22px;
+  transform-origin: top center;
+  min-width: 720px;
+  max-width: 100%;
+}
+#pni-pdf-editor-stage.is-editing {
+  outline: 2px dashed #0284c7;
+  outline-offset: 6px;
+}
+#pni-pdf-editor-stage.is-editing td:hover,
+#pni-pdf-editor-stage.is-editing th:hover,
+#pni-pdf-editor-stage.is-editing p:hover,
+#pni-pdf-editor-stage.is-editing div:hover {
+  background-color: rgba(14, 165, 233, 0.04);
+}
+#pni-pdf-editor-stage.is-editing *:focus {
+  outline: 1.5px solid #0284c7;
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+@media print {
+  #pni-pdf-editor-overlay { display: none !important; }
+}
 </style>
   <style id="dwg-print-page-style"></style>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
 </head>
 <body class="m-0 p-0 bg-slate-100 text-slate-800 antialiased overflow-x-clip">
 
@@ -3340,7 +3380,7 @@ html.dark .pni-kbd-hint {
           </button>
           <div id="nav-group-pra" class="space-y-0.5 pl-2 hidden">
             <button data-view="requests" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-800 hover:text-white transition text-left">
-              <i data-lucide="clipboard-list" class="w-4 h-4 shrink-0"></i><span>Permintaan &amp; SPK</span>
+              <i data-lucide="clipboard-list" class="w-4 h-4 shrink-0"></i><span>Memo Permintaan Sampel</span>
             </button>
             <button data-view="tds" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-800 hover:text-white transition text-left">
               <i data-lucide="sliders" class="w-4 h-4 shrink-0"></i><span>Technical Data Sheet</span>
@@ -4152,18 +4192,118 @@ function closeModal() {
   bd.classList.remove('flex');
 }
 
+let __pdfEditorOrigHtml = '';
+let __pdfEditorKeepStyle = false;
+let __pdfEditorEditing = false;
+
 function printHtml(html, keepPageStyle = false) {
   if (!keepPageStyle) {
     const oldSt = document.getElementById('dwg-print-page-style');
     if (oldSt) oldSt.textContent = '';
   }
+  if (window.__bypassPdfEditor) {
+    const pa = document.getElementById('print-area');
+    pa.innerHTML = html;
+    pa.classList.remove('hidden');
+    setTimeout(() => { window.print(); pa.classList.add('hidden'); }, 100);
+    return;
+  }
+  __pdfEditorOrigHtml = html;
+  __pdfEditorKeepStyle = !!keepPageStyle;
+  __pdfEditorEditing = false;
+
+  let ov = document.getElementById('pni-pdf-editor-overlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'pni-pdf-editor-overlay';
+    document.body.appendChild(ov);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && ov && ov.style.display !== 'none') closePdfEditor();
+    });
+  }
+  ov.innerHTML = `
+    <div id="pni-pdf-editor-toolbar" class="shrink-0 bg-slate-900 text-white px-4 py-2.5 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30 font-bold text-[10.5px]">PREVIEW PDF</span>
+        <span id="pdf-edit-hint" class="text-slate-300 truncate">Klik <strong>Mode Edit</strong> untuk mengubah teks/angka langsung sebelum cetak atau simpan PDF.</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" id="pdf-edit-toggle-btn" onclick="togglePdfEditorMode()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold transition">
+          ✏️ Mode Edit
+        </button>
+        <button type="button" onclick="resetPdfEditorContent()" title="Kembalikan ke isi awal" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 font-semibold transition">
+          ↺ Reset
+        </button>
+        <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700 text-[11px]">
+          <button type="button" onclick="setPdfEditorZoom(0.82)" class="px-2 py-1 rounded hover:bg-slate-700 text-slate-200">82%</button>
+          <button type="button" onclick="setPdfEditorZoom(1)" class="px-2 py-1 rounded hover:bg-slate-700 text-slate-200">100%</button>
+        </div>
+        <button type="button" onclick="executePdfEditorPrint()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition shadow-xs">
+          🖨️ Cetak / Simpan PDF
+        </button>
+        <button type="button" onclick="closePdfEditor()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 font-semibold transition">
+          ✕ Tutup
+        </button>
+      </div>
+    </div>
+    <div id="pni-pdf-editor-scroll" class="flex-1 overflow-auto p-5 flex justify-center items-start">
+      <div id="pni-pdf-editor-stage">${html}</div>
+    </div>
+  `;
+  ov.style.display = 'flex';
+}
+
+function togglePdfEditorMode() {
+  const stage = document.getElementById('pni-pdf-editor-stage');
+  const btn = document.getElementById('pdf-edit-toggle-btn');
+  const hint = document.getElementById('pdf-edit-hint');
+  if (!stage || !btn) return;
+  __pdfEditorEditing = !__pdfEditorEditing;
+  stage.setAttribute('contenteditable', __pdfEditorEditing ? 'true' : 'false');
+  stage.setAttribute('spellcheck', 'false');
+  stage.classList.toggle('is-editing', __pdfEditorEditing);
+  if (__pdfEditorEditing) {
+    btn.className = 'px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 border border-sky-400 text-white font-bold transition';
+    btn.textContent = '✓ Selesai Edit';
+    if (hint) hint.innerHTML = '<strong class="text-sky-300">Mode Edit Aktif:</strong> Klik teks/angka mana saja pada dokumen untuk mengedit langsung.';
+    stage.focus();
+  } else {
+    btn.className = 'px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold transition';
+    btn.textContent = '✏️ Mode Edit';
+    if (hint) hint.innerHTML = 'Perubahan siap dicetak — klik <strong>Cetak / Simpan PDF</strong>.';
+  }
+}
+
+function resetPdfEditorContent() {
+  const stage = document.getElementById('pni-pdf-editor-stage');
+  if (!stage) return;
+  stage.innerHTML = __pdfEditorOrigHtml;
+  toast('Isi dokumen dikembalikan ke awal', 'info');
+}
+
+function setPdfEditorZoom(scale) {
+  const stage = document.getElementById('pni-pdf-editor-stage');
+  if (!stage) return;
+  stage.style.zoom = String(scale);
+}
+
+function closePdfEditor() {
+  const ov = document.getElementById('pni-pdf-editor-overlay');
+  if (ov) ov.style.display = 'none';
+  __pdfEditorEditing = false;
+}
+
+function executePdfEditorPrint() {
+  const stage = document.getElementById('pni-pdf-editor-stage');
   const pa = document.getElementById('print-area');
-  pa.innerHTML = html;
+  if (!stage || !pa) return;
+  const editedHtml = stage.innerHTML;
+  pa.innerHTML = editedHtml;
   pa.classList.remove('hidden');
   setTimeout(() => {
     window.print();
     pa.classList.add('hidden');
-  }, 100);
+  }, 120);
 }
 
 function toggleSidebar(open) {
@@ -4300,7 +4440,7 @@ const PAGE_META = {
   trials: ['Hasil Pencatatan Trial R&D', 'Dokumentasi hasil uji material baru (film, adhesive, tinta, solvent) & rekomendasi'],
   compliance: ['QC Lab — Migrasi, Barrier & Residual Solvent', 'Kelola hasil uji Migrasi (1 thn/struktur), O2TR & WVTR (3 bln/artikel metalis & alu), serta Residual Solvent (GC) yang terintegrasi ke Check Sheet & COA'],
   mir: ['Identifikasi Material', 'Laporan analisa & reverse engineering sampel kompetitor untuk benchmark customer (Arah Uji: selalu MD, tanpa blok tanda tangan)'],
-  requests: ['Permintaan & Tracking Trial / Sampel', 'Antrean permintaan trial produksi, sampel lab, dan evaluasi material'],
+  requests: ['Memo Permintaan Sampel (QC → PPIC)', 'QC/R&D menerbitkan No. Memo QC; No. SPK diisi setelah PPIC menerbitkannya'],
   msds: ['Auto MSDS Generator (GHS 16 Bagian)', 'Buat & cetak lembar data keselamatan bahan kimia (Safety Data Sheet) standar GHS'],
   inventory: ['Inventory Barang Return & Hold', 'Kelola stok barang karantina QC, hold produksi/incoming, return customer, lokasi rak & disposisi']
 };
@@ -5778,7 +5918,7 @@ function renderProcess(el) {
           <p class="text-[11px] text-slate-500">${processViewMode === 'cards' ? 'Pantau progres Printing → Laminasi → Slitting → Bag Making beserta semua temuan FAIL, Hold, dan Return dalam satu kartu.' : 'Daftar entri inspeksi khusus proses ' + currentProcessTab + '.'}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" onclick="exportProcessLogsCsv()" class="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold inline-flex items-center gap-1" title="Export semua log proses ke CSV / Excel"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export CSV</span></button>
+          <button type="button" onclick="exportProcessLogsCsv()" class="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold inline-flex items-center gap-1" title="Export semua log proses ke CSV / Excel"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export Excel</span></button>
           <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
             <button type="button" onclick="setProcessViewMode('cards')" class="px-2.5 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition ${processViewMode==='cards' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}"><i data-lucide="layout-grid" class="w-3.5 h-3.5"></i><span>Kartu SPK</span></button>
             <button type="button" onclick="setProcessViewMode('table')" class="px-2.5 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition ${processViewMode==='table' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}"><i data-lucide="table-2" class="w-3.5 h-3.5"></i><span>Tabel ${currentProcessTab}</span></button>
@@ -6190,7 +6330,7 @@ function autoSyncSpkTds(rawSpk) {
     if (!structHint && req.structure) structHint = req.structure;
     if (!matchedTdsId && req.tdsId && getTdsById(req.tdsId)) {
       matchedTdsId = req.tdsId;
-      sourceLabel = 'Permintaan & SPK';
+      sourceLabel = 'Memo Permintaan Sampel';
     } else if (!matchedTdsId && req.item) {
       const targetName = String(req.item).trim().toLowerCase();
       const byName = (state.tdsList || []).find(t => String(t.productName || '').trim().toLowerCase() === targetName);
@@ -7119,135 +7259,572 @@ function previewCOA(spk) {
 }
 
 // ==================== 4. COA PENERIMAAN BARANG ====================
+const INC_ITEMS = [
+  { no: 1,  key: 'coa',        label: 'CoA',                                  unit: '',     kind: 'check', stdDefault: 'Ada',                          actDefault: 'Ada' },
+  { no: 2,  key: 'length',     label: 'Length',                               unit: '(m)',  kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 3,  key: 'width',      label: 'Width',                                unit: '(mm)', kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 4,  key: 'thickness',  label: 'Thickness',                            unit: '(mic)',kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 5,  key: 'weight',     label: 'Weight',                               unit: '(kg)', kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 6,  key: 'viscosity',  label: 'Viscosity',                            unit: '(sec)',kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 7,  key: 'color',      label: 'Color',                                unit: '',     kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 8,  key: 'packing',    label: 'Packing',                              unit: '',     kind: 'check', stdDefault: 'Rapi tidak sobek',             actDefault: 'OK' },
+  { no: 9,  key: 'labelPass',  label: 'Label Pass',                           unit: '',     kind: 'check', stdDefault: 'Not expired',                  actDefault: 'OK' },
+  { no: 10, key: 'treatment',  label: 'Treatment',                            unit: 'dyne', kind: 'text',  stdDefault: '-',                            actDefault: '-' },
+  { no: 11, key: 'pinhole',    label: 'Pinhole',                              unit: '',     kind: 'check', stdDefault: '-',                            actDefault: '-' },
+  { no: 12, key: 'starwindow', label: 'Starwindow',                           unit: '',     kind: 'check', stdDefault: '-',                            actDefault: '-' },
+  { no: 13, key: 'msds',       label: 'MSDS',                                 unit: '',     kind: 'check', stdDefault: 'Ada',                          actDefault: 'OK' },
+  { no: 14, key: 'foodGrade',  label: 'Food Grade',                           unit: '',     kind: 'check', stdDefault: 'Ada',                          actDefault: 'OK' },
+  { no: 15, key: 'pest',       label: 'Identifikasi Keberadaan Pest',         unit: '',     kind: 'check', stdDefault: 'OK',                           actDefault: 'OK' },
+  { no: 16, key: 'najis',      label: 'Tidak Terkontaminasi Kotoran & Najis', unit: '',     kind: 'check', stdDefault: 'OK',                           actDefault: 'OK' },
+  { no: 17, key: 'vehicle',    label: 'Cek Kondisi Kendaraan',                unit: '',     kind: 'check', stdDefault: 'Tidak berdebu, bebas serangga',actDefault: 'OK' },
+  { no: 18, key: 'locked',     label: 'Mobil Terkunci dengan Rapat',          unit: '',     kind: 'check', stdDefault: 'OK',                           actDefault: 'OK' }
+];
+
+const INC_CAT_PRESETS = {
+  Film: {
+    descHint: 'OPP / PET / LLDPE / VMPET',
+    qtyUnit: 'Roll',
+    active: ['length', 'width', 'thickness', 'color', 'treatment', 'pinhole', 'starwindow'],
+    std: { length: '8.000', width: '800', thickness: '20', color: 'Clear', treatment: '38', pinhole: '-', starwindow: '-' },
+    act: { length: '', width: '', thickness: '', color: 'Clear', treatment: '', pinhole: '-', starwindow: '-' }
+  },
+  'EA / Solvent': {
+    descHint: 'Solvent / Ethyl Acetate',
+    qtyUnit: 'Drum',
+    active: ['weight', 'color'],
+    std: { weight: '180', color: '-' },
+    act: { weight: '', color: '-' }
+  },
+  Adhesive: {
+    descHint: 'Adhesive / Hardener',
+    qtyUnit: 'Drum',
+    active: ['weight', 'viscosity', 'color'],
+    std: { weight: '200', viscosity: '-', color: '-' },
+    act: { weight: '', viscosity: '-', color: '-' }
+  },
+  Tinta: {
+    descHint: 'Tinta / Ink',
+    qtyUnit: 'Drum',
+    active: ['weight', 'viscosity', 'color'],
+    std: { weight: '60', viscosity: '30-45', color: 'White' },
+    act: { weight: '', viscosity: '', color: 'White' }
+  },
+  Papercore: {
+    descHint: 'Papercore',
+    qtyUnit: 'Pcs',
+    active: ['length', 'width', 'thickness', 'weight'],
+    std: { length: '-', width: '-', thickness: '-', weight: '-' },
+    act: { length: '', width: '', thickness: '', weight: '' }
+  }
+};
+
+function buildDefaultIncChecks(cat = 'Film') {
+  const preset = INC_CAT_PRESETS[cat] || {};
+  const out = {};
+  INC_ITEMS.forEach(it => {
+    const stdVal = (preset.std && preset.std[it.key] !== undefined) ? preset.std[it.key] : it.stdDefault;
+    const actVal = (preset.act && preset.act[it.key] !== undefined) ? preset.act[it.key] : it.actDefault;
+    out[it.key] = { std: stdVal, act: actVal };
+  });
+  return out;
+}
+
+function getIncDraft() {
+  if (!window.__incDraft) {
+    window.__incDraft = {
+      editingId: '',
+      category: 'Film',
+      date: new Date().toISOString().slice(0, 10),
+      lot: '',
+      itemName: '',
+      supplier: '',
+      sj: '',
+      usedInSpk: '',
+      qtyArrive: '',
+      qtyCheck: '',
+      judg: 'OK',
+      status: 'RELEASED',
+      description: '',
+      checks: buildDefaultIncChecks('Film'),
+      dibuatOleh: '',
+      diperiksaOleh: ''
+    };
+  }
+  return window.__incDraft;
+}
+
+function ensureIncomingSampleDocs() {
+  if (!Array.isArray(state.incomingList)) state.incomingList = [];
+  const seeds = [
+    {
+      id: 'INC-2612-T01',
+      category: 'Tinta',
+      date: '2026-12-29',
+      lot: '0106012612-0226',
+      material: 'Lamikote White GLK 005 IC',
+      supplier: 'PT. Inkote Indonesia',
+      sj: 'SJ/INK/2612-01',
+      usedInSpk: '',
+      qty: '50 Drum',
+      qtyArrive: '50 Drum',
+      qtyCheck: '5 Drum',
+      thickness: '-', width: '-', dyne: '-', weight: '60', viscosity: '33', color: 'White',
+      judg: 'OK', status: 'RELEASED', description: 'Tinta', coaAttached: true,
+      notes: 'Cek rutin sesuai form PNI-FR-QC01-001/Rev.05',
+      checks: Object.assign(buildDefaultIncChecks('Tinta'), {
+        weight: { std: '60', act: '60' },
+        viscosity: { std: '30-45', act: '33' },
+        color: { std: 'White', act: 'White' }
+      })
+    },
+    {
+      id: 'INC-2612-F01',
+      category: 'Film',
+      date: '2026-12-30',
+      lot: '2620458',
+      material: 'PF-20',
+      supplier: 'PT. Argha Karya',
+      sj: 'SJ/AK/2612-30',
+      usedInSpk: '',
+      qty: '52 Roll',
+      qtyArrive: '52 Roll',
+      qtyCheck: '5 Roll',
+      thickness: '20', width: '800', dyne: '38', length: '8.000', color: 'Clear',
+      judg: 'OK', status: 'RELEASED', description: 'OPP', coaAttached: true,
+      notes: 'Cek rutin sesuai form PNI-FR-QC01-001/Rev.05',
+      checks: Object.assign(buildDefaultIncChecks('Film'), {
+        length: { std: '8.000', act: '8.000' },
+        width: { std: '800', act: '800' },
+        thickness: { std: '20', act: '20' },
+        color: { std: 'Clear', act: 'Clear' },
+        treatment: { std: '38', act: '38' }
+      })
+    },
+    {
+      id: 'INC-2612-E01',
+      category: 'EA / Solvent',
+      date: '2026-12-29',
+      lot: 'B-G2812-1-3',
+      material: 'Ethyl Acetate',
+      supplier: 'PT. MAP',
+      sj: 'SJ/MAP/2612-29',
+      usedInSpk: '',
+      qty: '20 Drum',
+      qtyArrive: '20 Drum',
+      qtyCheck: '1 Drum',
+      thickness: '-', width: '-', dyne: '-', weight: '180',
+      judg: 'OK', status: 'RELEASED', description: 'Solvent', coaAttached: true,
+      notes: 'Cek rutin sesuai form PNI-FR-QC01-001/Rev.05',
+      checks: Object.assign(buildDefaultIncChecks('EA / Solvent'), {
+        weight: { std: '180', act: '180' }
+      })
+    }
+  ];
+  seeds.forEach(s => {
+    if (!state.incomingList.some(x => x.id === s.id || (x.lot && x.lot === s.lot && x.material === s.material))) {
+      state.incomingList.push(s);
+    }
+  });
+}
+
+function setIncCategory(cat) {
+  const d = getIncDraft();
+  d.category = cat;
+  const preset = INC_CAT_PRESETS[cat] || {};
+  d.checks = buildDefaultIncChecks(cat);
+  if (!d.editingId && preset.qtyUnit) {
+    if (!d.qtyArrive) d.qtyArrive = '';
+    if (!d.qtyCheck) d.qtyCheck = '';
+  }
+  renderView();
+}
+
+function setIncJudg(val) {
+  const d = getIncDraft();
+  d.judg = val;
+  d.status = val === 'OK' ? 'RELEASED' : 'HOLD';
+  const okBtn = document.getElementById('inc-judg-ok');
+  const ngBtn = document.getElementById('inc-judg-ng');
+  if (okBtn) okBtn.className = `flex-1 py-1.5 rounded-lg border text-xs font-extrabold transition ${val === 'OK' ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`;
+  if (ngBtn) ngBtn.className = `flex-1 py-1.5 rounded-lg border text-xs font-extrabold transition ${val === 'NG' ? 'bg-rose-600 text-white border-rose-700 shadow-xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`;
+  const stSel = document.getElementById('inc-status-sel');
+  if (stSel) stSel.value = d.status;
+}
+
+function incFillAllOk() {
+  const d = getIncDraft();
+  INC_ITEMS.forEach(it => {
+    if (!d.checks[it.key]) d.checks[it.key] = { std: it.stdDefault, act: it.actDefault };
+    if (it.kind === 'check' && d.checks[it.key].std !== '-') {
+      d.checks[it.key].act = it.key === 'coa' ? 'Ada' : 'OK';
+    }
+  });
+  d.judg = 'OK';
+  d.status = 'RELEASED';
+  renderView();
+  toast('Semua item checklist diisi OK / Ada');
+}
+
+function resetIncDraft() {
+  const cat = (window.__incDraft && window.__incDraft.category) || 'Film';
+  window.__incDraft = {
+    editingId: '',
+    category: cat,
+    date: new Date().toISOString().slice(0, 10),
+    lot: '',
+    itemName: '',
+    supplier: '',
+    sj: '',
+    usedInSpk: '',
+    qtyArrive: '',
+    qtyCheck: '',
+    judg: 'OK',
+    status: 'RELEASED',
+    description: '',
+    checks: buildDefaultIncChecks(cat),
+    dibuatOleh: '',
+    diperiksaOleh: ''
+  };
+  if (window.__pendingFormPhotos) window.__pendingFormPhotos.incoming = '';
+  renderView();
+}
+
+function loadIncomingToForm(id) {
+  const rec = (state.incomingList || []).find(x => x.id === id);
+  if (!rec) return;
+  const cat = rec.category || 'Film';
+  const baseChecks = buildDefaultIncChecks(cat);
+  if (rec.checks && typeof rec.checks === 'object') {
+    INC_ITEMS.forEach(it => {
+      if (rec.checks[it.key]) baseChecks[it.key] = { std: rec.checks[it.key].std ?? '', act: rec.checks[it.key].act ?? '' };
+    });
+  } else {
+    // Fallback mapping untuk data lama
+    baseChecks.coa = { std: 'Ada', act: rec.coaAttached ? 'Ada' : 'Tidak Ada' };
+    baseChecks.width = { std: rec.width || '-', act: rec.width || '-' };
+    baseChecks.thickness = { std: rec.thickness || '-', act: rec.thickness || '-' };
+    baseChecks.treatment = { std: rec.dyne || '-', act: rec.dyne || '-' };
+  }
+  window.__incDraft = {
+    editingId: rec.id,
+    category: cat,
+    date: rec.date || new Date().toISOString().slice(0, 10),
+    lot: rec.lot || '',
+    itemName: rec.material || '',
+    supplier: rec.supplier || '',
+    sj: rec.sj || '',
+    usedInSpk: rec.usedInSpk || '',
+    qtyArrive: rec.qtyArrive || rec.qty || '',
+    qtyCheck: rec.qtyCheck || '',
+    judg: rec.judg || (rec.status === 'RELEASED' ? 'OK' : 'NG'),
+    status: rec.status || 'RELEASED',
+    description: rec.description || rec.notes || '',
+    checks: baseChecks,
+    dibuatOleh: rec.dibuatOleh || '',
+    diperiksaOleh: rec.diperiksaOleh || ''
+  };
+  renderView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  toast(`Memuat ${rec.material} (${rec.lot}) ke form inspeksi`);
+}
+
+function updateIncCheck(key, field, val) {
+  const d = getIncDraft();
+  if (!d.checks[key]) d.checks[key] = { std: '', act: '' };
+  d.checks[key][field] = val;
+}
+
+function incToggleCheck(key, btnEl) {
+  const d = getIncDraft();
+  if (!d.checks[key]) d.checks[key] = { std: '', act: '' };
+  const isCoa = key === 'coa';
+  const cur = String(d.checks[key].act || '').trim();
+  const isBad = isCoa
+    ? (cur.toLowerCase() === 'tidak ada' || cur.toLowerCase() === 'ng' || cur.toLowerCase() === 'belum')
+    : (cur.toUpperCase() === 'NG' || cur.toLowerCase() === 'tidak ada');
+  const next = isCoa ? (isBad ? 'Ada' : 'Tidak Ada') : (isBad ? 'OK' : 'NG');
+  d.checks[key].act = next;
+  if (btnEl) {
+    btnEl.textContent = next;
+    const nextIsBad = (next === 'NG' || next === 'Tidak Ada');
+    btnEl.className = nextIsBad
+      ? 'w-full py-1.5 rounded-md text-[11px] font-extrabold transition-colors bg-rose-600 text-white shadow-xs'
+      : 'w-full py-1.5 rounded-md text-[11px] font-extrabold transition-colors bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100';
+  }
+}
+
 function renderIncoming(el) {
+  ensureIncomingSampleDocs();
+  const d = getIncDraft();
+  const preset = INC_CAT_PRESETS[d.category] || {};
+  const activeKeys = preset.active || [];
+
   el.innerHTML = `
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
-      <h2 class="text-sm font-bold text-slate-900 mb-3">Form Pemeriksaan Penerimaan Barang (Incoming QC)</h2>
-      <form id="incoming-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Terima</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}" required class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">No. Surat Jalan / PO</label><input name="sj" placeholder="SJ/SUP/1224-01" required class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-tech"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Supplier</label><input name="supplier" placeholder="Nama Supplier" required class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Nama Material</label><input name="material" placeholder="BOPP / PET / Ethyl Acetate" required class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Batch / Lot Supplier</label><input name="lot" placeholder="LOT-XX" required class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-tech"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Jumlah / Qty</label><input name="qty" placeholder="1.000 kg / 4 drum" required class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Ketebalan (μm) / Lab</label><input name="thickness" placeholder="18.0 atau -" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Lebar (mm) / Dyne</label>
-          <div class="grid grid-cols-2 gap-1.5">
-            <input name="width" placeholder="mm" class="w-full px-2 py-2 rounded-lg border border-slate-300 text-sm"/>
-            <input name="dyne" placeholder="dyne" class="w-full px-2 py-2 rounded-lg border border-slate-300 text-sm"/>
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <div class="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-sm font-extrabold tracking-tight flex items-center gap-2">
+            <span>Layout Inspection Sheet — QC INCOMING</span>
+            <span class="px-2 py-0.5 rounded bg-white/15 font-mono-tech text-[10px]">PNI-FR-QC01-001/Rev.05</span>
+          </div>
+          <div class="text-[11px] text-slate-300 mt-0.5">1 form serbaguna untuk <strong>Film, EA / Solvent, Adhesive, Tinta &amp; Papercore</strong> — tata letak sama persis dengan form kertas.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" onclick="incFillAllOk()" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">Isi Semua OK</button>
+          <button type="button" onclick="resetIncDraft()" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold">Form Baru</button>
+        </div>
+      </div>
+
+      ${d.editingId ? `
+        <div class="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span><strong>Mode Edit:</strong> sedang mengedit data <strong>${escapeHtml(d.editingId)}</strong> (${escapeHtml(d.itemName || '-')})</span>
+          <button type="button" onclick="resetIncDraft()" class="px-2 py-0.5 rounded bg-white border border-amber-300 text-[11px] font-semibold hover:bg-amber-100">Batal Edit</button>
+        </div>` : ''}
+
+      <form id="incoming-form" class="p-4 space-y-3 text-xs">
+        <!-- Preset Kategori Material -->
+        <div class="flex flex-wrap items-center gap-1.5 pb-1">
+          <span class="text-[11px] font-bold text-slate-600 mr-1">Pilih Material:</span>
+          ${Object.keys(INC_CAT_PRESETS).map(cat => `
+            <button type="button" onclick="setIncCategory('${cat}')" class="px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${d.category === cat ? 'bg-sky-600 text-white border-sky-700 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">${cat}</button>
+          `).join('')}
+        </div>
+
+        <!-- Header 2x2 persis form kertas -->
+        <div class="grid grid-cols-1 md:grid-cols-2 border border-slate-400 rounded-lg overflow-hidden">
+          <div class="flex items-center border-b border-slate-400 md:border-r">
+            <label class="w-36 shrink-0 px-3 py-2 bg-slate-100 font-bold text-slate-700 border-r border-slate-300">NO LOT</label>
+            <input name="lot" value="${escapeHtml(d.lot)}" required oninput="__incDraft.lot=this.value" placeholder="cth: 2620458 / B-G2812-1-3" class="flex-1 min-w-0 px-3 py-2 font-mono-tech focus:outline-none focus:bg-sky-50" />
+          </div>
+          <div class="flex items-center border-b border-slate-400">
+            <label class="w-36 shrink-0 px-3 py-2 bg-slate-100 font-bold text-slate-700 border-r border-slate-300">Inspection date</label>
+            <input name="date" type="date" value="${escapeHtml(d.date)}" required oninput="__incDraft.date=this.value" class="flex-1 min-w-0 px-3 py-2 focus:outline-none focus:bg-sky-50" />
+          </div>
+          <div class="flex items-center border-b md:border-b-0 border-slate-400 md:border-r">
+            <label class="w-36 shrink-0 px-3 py-2 bg-slate-100 font-bold text-slate-700 border-r border-slate-300">Item Name</label>
+            <input name="itemName" value="${escapeHtml(d.itemName)}" required oninput="__incDraft.itemName=this.value" placeholder="cth: PF-20 / Lamikote White / Ethyl Acetate" class="flex-1 min-w-0 px-3 py-2 font-semibold focus:outline-none focus:bg-sky-50" />
+          </div>
+          <div class="flex items-center">
+            <label class="w-36 shrink-0 px-3 py-2 bg-slate-100 font-bold text-slate-700 border-r border-slate-300">Supplier</label>
+            <input name="supplier" value="${escapeHtml(d.supplier)}" required oninput="__incDraft.supplier=this.value" placeholder="cth: PT. Argha Karya / PT. MAP" class="flex-1 min-w-0 px-3 py-2 focus:outline-none focus:bg-sky-50" />
           </div>
         </div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">No. SPK Terkait (Audit)</label><input name="usedInSpk" placeholder="SPK-2612-081" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono-tech"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Catatan QC</label><input name="notes" placeholder="Kondisi kemasan, visual, GC..." class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"/></div>
-        <div><label class="block text-xs font-semibold text-slate-600 mb-1">Keputusan QC</label>
-          <select name="status" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-semibold">
-            <option>RELEASED</option><option>HOLD</option><option>REJECTED</option>
-          </select>
+
+        <!-- Body: Panel Kiri + Tabel 18 Item Check persis form kertas -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 border border-slate-400 rounded-lg overflow-hidden">
+          <!-- Panel Kiri -->
+          <div class="lg:col-span-3 bg-slate-50 border-b lg:border-b-0 lg:border-r border-slate-400 divide-y divide-slate-300 flex flex-col">
+            <div class="p-3 space-y-1">
+              <label class="block font-bold text-slate-700">Jumlah Kedatangan</label>
+              <input name="qtyArrive" value="${escapeHtml(d.qtyArrive)}" required oninput="__incDraft.qtyArrive=this.value" placeholder="cth: 52 ${escapeHtml(preset.qtyUnit || 'Roll')}" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-semibold" />
+            </div>
+            <div class="p-3 space-y-1">
+              <label class="block font-bold text-slate-700">Jumlah Pengecekan</label>
+              <input name="qtyCheck" value="${escapeHtml(d.qtyCheck)}" oninput="__incDraft.qtyCheck=this.value" placeholder="cth: 5 ${escapeHtml(preset.qtyUnit || 'Roll')}" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-semibold" />
+            </div>
+            <div class="p-3 space-y-1.5">
+              <label class="block font-bold text-slate-700">Judg (Keputusan Akhir)</label>
+              <div class="flex gap-2">
+                <button type="button" id="inc-judg-ok" onclick="setIncJudg('OK')" class="flex-1 py-1.5 rounded-lg border text-xs font-extrabold transition ${d.judg === 'OK' ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">☑ OK</button>
+                <button type="button" id="inc-judg-ng" onclick="setIncJudg('NG')" class="flex-1 py-1.5 rounded-lg border text-xs font-extrabold transition ${d.judg === 'NG' ? 'bg-rose-600 text-white border-rose-700 shadow-xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">☑ NG</button>
+              </div>
+              <select id="inc-status-sel" name="status" onchange="__incDraft.status=this.value" class="w-full px-2 py-1.5 rounded border border-slate-300 bg-white text-[11px] font-semibold">
+                <option value="RELEASED" ${d.status === 'RELEASED' ? 'selected' : ''}>RELEASED (OK)</option>
+                <option value="HOLD" ${d.status === 'HOLD' ? 'selected' : ''}>HOLD</option>
+                <option value="REJECTED" ${d.status === 'REJECTED' ? 'selected' : ''}>REJECTED (NG)</option>
+              </select>
+            </div>
+            <div class="p-3 space-y-1 flex-1">
+              <label class="block font-bold text-slate-700">Description</label>
+              <textarea name="description" rows="4" oninput="__incDraft.description=this.value" placeholder="cth: ${escapeHtml(preset.descHint || 'OPP / Solvent / Tinta')}" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white">${escapeHtml(d.description)}</textarea>
+              <div class="pt-2 space-y-1.5 border-t border-slate-200 mt-2">
+                <label class="block text-[10.5px] font-semibold text-slate-500">No. SJ / PO (opsional)</label>
+                <input name="sj" value="${escapeHtml(d.sj)}" oninput="__incDraft.sj=this.value" placeholder="SJ/SUP/..." class="w-full px-2 py-1 rounded border border-slate-300 bg-white font-mono-tech text-[11px]" />
+                <label class="block text-[10.5px] font-semibold text-slate-500">No. SPK Terkait (Audit)</label>
+                <input name="usedInSpk" value="${escapeHtml(d.usedInSpk)}" oninput="__incDraft.usedInSpk=this.value" placeholder="SPK-2612-..." class="w-full px-2 py-1 rounded border border-slate-300 bg-white font-mono-tech text-[11px]" />
+                <div class="grid grid-cols-2 gap-1.5 pt-1">
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-500">QC Inspector</label>
+                    <input name="dibuatOleh" value="${escapeHtml(d.dibuatOleh)}" oninput="__incDraft.dibuatOleh=this.value" placeholder="Nama QC" class="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[11px]" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-semibold text-slate-500">Diperiksa</label>
+                    <input name="diperiksaOleh" value="${escapeHtml(d.diperiksaOleh)}" oninput="__incDraft.diperiksaOleh=this.value" placeholder="Spv/Mgr" class="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[11px]" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tabel 18 Item Check -->
+          <div class="lg:col-span-9 overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="bg-slate-200 text-slate-800 border-b border-slate-400">
+                  <th class="p-2 w-10 text-center border-r border-slate-300">No</th>
+                  <th class="p-2 text-left border-r border-slate-300">Item Check</th>
+                  <th class="p-2 w-48 text-left border-r border-slate-300">Standard</th>
+                  <th class="p-2 w-48 text-left">Actual</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${INC_ITEMS.map(it => {
+                  const row = (d.checks && d.checks[it.key]) || { std: it.stdDefault, act: it.actDefault };
+                  const isHighlighted = activeKeys.includes(it.key);
+                  return `
+                    <tr class="${isHighlighted ? 'bg-sky-50/60' : 'bg-white'} hover:bg-slate-50">
+                      <td class="p-1.5 text-center font-bold text-slate-600 border-r border-slate-200">${it.no}</td>
+                      <td class="p-1.5 font-semibold text-slate-800 border-r border-slate-200">
+                        ${escapeHtml(it.label)}
+                        ${it.unit ? `<span class="text-slate-400 font-normal ml-1">${escapeHtml(it.unit)}</span>` : ''}
+                      </td>
+                      <td class="p-1 border-r border-slate-200">
+                        <input type="text" value="${escapeHtml(row.std)}" oninput="updateIncCheck('${it.key}','std',this.value)" class="w-full px-2 py-1 rounded border border-slate-200 bg-white focus:border-sky-500 focus:outline-none text-xs" />
+                      </td>
+                      <td class="p-1">
+                        ${it.kind === 'check' ? (() => {
+                          const isCoa = it.key === 'coa';
+                          const rawAct = String(row.act || (isCoa ? 'Ada' : 'OK')).trim();
+                          const isBad = isCoa
+                            ? (rawAct.toLowerCase() === 'tidak ada' || rawAct.toLowerCase() === 'ng' || rawAct.toLowerCase() === 'belum')
+                            : (rawAct.toUpperCase() === 'NG' || rawAct.toLowerCase() === 'tidak ada');
+                          const label = isCoa ? (isBad ? 'Tidak Ada' : 'Ada') : (isBad ? 'NG' : 'OK');
+                          const cls = isBad
+                            ? 'w-full py-1.5 rounded-md text-[11px] font-extrabold transition-colors bg-rose-600 text-white shadow-xs'
+                            : 'w-full py-1.5 rounded-md text-[11px] font-extrabold transition-colors bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100';
+                          return `<button type="button" onclick="incToggleCheck('${it.key}', this)" class="${cls}" title="Klik untuk ganti ${isCoa ? 'Ada / Tidak Ada' : 'OK / NG'}">${label}</button>`;
+                        })() : `
+                          <input type="text" value="${escapeHtml(row.act)}" oninput="updateIncCheck('${it.key}','act',this.value)" class="w-full px-2 py-1 rounded border border-slate-200 bg-white focus:border-sky-500 focus:outline-none text-xs font-semibold" />
+                        `}
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="flex items-end">
-          <button type="submit" class="w-full px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold">Simpan Incoming</button>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="text-[10.5px] font-mono-tech text-slate-500">PNI-FR-QC01-001/Rev.05 &nbsp; tgl efektif 14-11-2024</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs inline-flex items-center gap-1.5">
+              <i data-lucide="save" class="w-4 h-4"></i>
+              <span>${d.editingId ? 'Simpan Perubahan' : 'Simpan Inspection Sheet'}</span>
+            </button>
+          </div>
         </div>
-        <div class="sm:col-span-2 lg:col-span-4">${buildCameraFieldBarHtml('incoming', 'incoming-form', 'inc-photo-preview')}</div>
-        <label class="sm:col-span-2 lg:col-span-4 inline-flex items-center gap-2 text-xs text-slate-600">
-          <input name="coaAttached" type="checkbox" checked class="rounded border-slate-300 text-sky-600" />
-          COA dari Supplier sudah dilampirkan &amp; sesuai
-        </label>
+        <div>${buildCameraFieldBarHtml('incoming', 'incoming-form', 'inc-photo-preview')}</div>
       </form>
     </div>
 
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3 mt-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 class="text-sm font-bold text-slate-900">Daftar COA Penerimaan Barang</h3>
-        <button type="button" onclick="exportIncomingCsv()" class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export CSV</span></button>
+        <h3 class="text-sm font-bold text-slate-900">Arsip Inspection Sheet Incoming QC (${state.incomingList.length})</h3>
+        <button type="button" onclick="exportIncomingCsv()" class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export Excel</span></button>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap gap-1.5">
-          ${['Semua','RELEASED','HOLD','REJECTED'].map(st => `<button type="button" onclick="window.__incFilterStatus='${st}'; renderView()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${(window.__incFilterStatus||'Semua')===st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}">${st}</button>`).join('')}
+          ${['Semua','Film','EA / Solvent','Adhesive','Tinta','Papercore','HOLD','REJECTED'].map(st => `<button type="button" onclick="window.__incFilterStatus='${st}'; renderView()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${(window.__incFilterStatus||'Semua')===st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}">${st}</button>`).join('')}
         </div>
-        <input id="inc-search" type="text" value="${escapeHtml(window.__incSearchQuery || '')}" oninput="window.__incSearchQuery=this.value; filterIncomingTable()" placeholder="Cari SJ, supplier, material, lot, SPK..." class="w-full sm:w-64 px-3 py-1.5 rounded-lg border border-slate-300 text-xs"/>
+        <input id="inc-search" type="text" value="${escapeHtml(window.__incSearchQuery || '')}" oninput="window.__incSearchQuery=this.value; filterIncomingTable()" placeholder="Cari LOT, item, supplier, kategori, SPK..." class="w-full sm:w-64 px-3 py-1.5 rounded-lg border border-slate-300 text-xs"/>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-xs">
           <thead><tr class="text-left text-slate-500 border-b border-slate-200 bg-slate-50">
-            <th class="p-2.5">Tgl</th><th class="p-2.5">No. SJ</th><th class="p-2.5">Supplier</th><th class="p-2.5">Material / Lot</th><th class="p-2.5">Qty</th><th class="p-2.5">COA Sup</th><th class="p-2.5">Keputusan</th><th class="p-2.5">Aksi</th>
+            <th class="p-2.5">Tgl</th><th class="p-2.5">Kategori / NO LOT</th><th class="p-2.5">Item Name &amp; Supplier</th><th class="p-2.5">Kedatangan / Cek</th><th class="p-2.5">CoA</th><th class="p-2.5">Judg / Status</th><th class="p-2.5 text-right">Aksi</th>
           </tr></thead>
           <tbody id="inc-tbody" class="divide-y divide-slate-100">
-            ${(function(){
-              const stF = window.__incFilterStatus || 'Semua';
-              const qF = String(window.__incSearchQuery || '').trim().toLowerCase();
-              const list = state.incomingList.slice().reverse().filter(i => {
-                const okSt = stF === 'Semua' || i.status === stF;
-                const okQ = !qF || `${i.sj} ${i.supplier} ${i.material} ${i.lot} ${i.usedInSpk||''} ${i.notes||''}`.toLowerCase().includes(qF);
-                return okSt && okQ;
-              });
-              if (!list.length) return `<tr><td colspan="8" class="p-6 text-center text-slate-400">Tidak ada data Incoming yang sesuai filter.</td></tr>`;
-              return list.map(i => `
-              <tr class="hover:bg-slate-50">
-                <td class="p-2.5 whitespace-nowrap">${escapeHtml(i.date)}</td>
-                <td class="p-2.5 font-mono-tech font-medium">${escapeHtml(i.sj)}</td>
-                <td class="p-2.5">${escapeHtml(i.supplier)}</td>
-                <td class="p-2.5"><strong>${escapeHtml(i.material)}</strong><div class="text-slate-400 font-mono-tech">Lot: ${escapeHtml(i.lot)}${i.usedInSpk ? ` • SPK: <span class="text-sky-600">${escapeHtml(i.usedInSpk)}</span>` : ""}</div></td>
-                <td class="p-2.5 whitespace-nowrap">${escapeHtml(i.qty)}</td>
-                <td class="p-2.5">${i.coaAttached ? '<span class="text-emerald-600 font-semibold">Ada</span>' : '<span class="text-rose-600 font-semibold">Belum</span>'}</td>
-                <td class="p-2.5">${statusPill(i.status)}</td>
-                <td class="p-2.5 whitespace-nowrap flex items-center gap-1">
-                  <button onclick="previewIncoming('${i.id}')" class="p-1 text-slate-700 hover:text-slate-900" title="Lihat Dokumen"><i data-lucide="eye" class="w-3.5 h-3.5"></i></button>
-                  <button onclick="openEditIncomingModal('${i.id}')" class="p-1 text-sky-600 hover:text-sky-800" title="Edit"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
-                  <button onclick="deleteIncoming('${i.id}')" class="p-1 text-rose-500 hover:text-rose-700" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-                </td>
-              </tr>
-              `).join('');
-            })()}
+            ${buildIncomingTableRowsHtml()}
           </tbody>
         </table>
       </div>
     </div>
   `;
+
   document.getElementById('incoming-form').addEventListener('submit', e => {
     e.preventDefault();
-    const fd = new FormData(e.target);
-    const dupSj = (state.incomingList || []).find(x => String(x.sj||'').trim().toUpperCase() === String(fd.get('sj')||'').trim().toUpperCase() && String(x.lot||'').trim().toUpperCase() === String(fd.get('lot')||'').trim().toUpperCase());
-    if (dupSj) toast(`Peringatan: No. SJ ${dupSj.sj} & Lot ${dupSj.lot} sudah pernah dicatat sebelumnya.`, 'warn');
-    state.incomingList.push({
-      id: 'INC-' + Date.now().toString().slice(-5),
-      date: fd.get('date'), sj: fd.get('sj'), supplier: fd.get('supplier'),
-      material: fd.get('material'), lot: fd.get('lot'), usedInSpk: String(fd.get('usedInSpk') || '').toUpperCase().trim(), qty: fd.get('qty'),
-      thickness: fd.get('thickness') || '-', width: fd.get('width') || '-', dyne: fd.get('dyne') || '-',
-      coaAttached: fd.get('coaAttached') === 'on', status: fd.get('status'), notes: fd.get('notes'),
+    const dr = getIncDraft();
+    const c = dr.checks || {};
+    const coaOk = /ada|ok|ya/i.test(String((c.coa && c.coa.act) || ''));
+    const rec = {
+      id: dr.editingId || ('INC-' + Date.now().toString().slice(-5)),
+      category: dr.category || 'Film',
+      date: dr.date,
+      lot: String(dr.lot || '').trim(),
+      material: String(dr.itemName || '').trim(),
+      supplier: String(dr.supplier || '').trim(),
+      sj: String(dr.sj || dr.lot || '-').trim(),
+      usedInSpk: String(dr.usedInSpk || '').toUpperCase().trim(),
+      qty: dr.qtyArrive || '-',
+      qtyArrive: dr.qtyArrive || '-',
+      qtyCheck: dr.qtyCheck || '-',
+      thickness: (c.thickness && c.thickness.act) || '-',
+      width: (c.width && c.width.act) || '-',
+      dyne: (c.treatment && c.treatment.act) || '-',
+      length: (c.length && c.length.act) || '-',
+      weight: (c.weight && c.weight.act) || '-',
+      viscosity: (c.viscosity && c.viscosity.act) || '-',
+      color: (c.color && c.color.act) || '-',
+      coaAttached: coaOk,
+      judg: dr.judg || (dr.status === 'RELEASED' ? 'OK' : 'NG'),
+      status: dr.status || 'RELEASED',
+      description: dr.description || '',
+      notes: dr.description || '',
+      dibuatOleh: dr.dibuatOleh || '',
+      diperiksaOleh: dr.diperiksaOleh || '',
+      checks: JSON.parse(JSON.stringify(c)),
       photoDataUrl: (window.__pendingFormPhotos && window.__pendingFormPhotos.incoming) || ''
-    });
+    };
+    const idx = state.incomingList.findIndex(x => x.id === dr.editingId);
+    if (idx >= 0) {
+      if (!rec.photoDataUrl && state.incomingList[idx].photoDataUrl) rec.photoDataUrl = state.incomingList[idx].photoDataUrl;
+      state.incomingList[idx] = rec;
+      toast(`Perubahan Inspection Sheet ${rec.material} disimpan`);
+    } else {
+      state.incomingList.push(rec);
+      toast(`Inspection Sheet ${rec.material} (${rec.category}) tersimpan`);
+    }
     if (window.__pendingFormPhotos) window.__pendingFormPhotos.incoming = '';
     saveState();
-    toast('COA Penerimaan Barang tersimpan');
-    renderView();
+    resetIncDraft();
   });
+}
+
+function buildIncomingTableRowsHtml() {
+  const stF = window.__incFilterStatus || 'Semua';
+  const qF = String(window.__incSearchQuery || '').trim().toLowerCase();
+  const list = (state.incomingList || []).slice().reverse().filter(i => {
+    const okSt = stF === 'Semua' || i.status === stF || (i.category || '') === stF;
+    const okQ = !qF || `${i.sj} ${i.supplier} ${i.material} ${i.lot} ${i.category||''} ${i.usedInSpk||''} ${i.description||''} ${i.notes||''}`.toLowerCase().includes(qF);
+    return okSt && okQ;
+  });
+  if (!list.length) return `<tr><td colspan="7" class="p-6 text-center text-slate-400">Tidak ada data Incoming yang sesuai filter.</td></tr>`;
+  return list.map(i => `
+    <tr class="hover:bg-slate-50">
+      <td class="p-2.5 whitespace-nowrap">${escapeHtml(i.date)}</td>
+      <td class="p-2.5 whitespace-nowrap">
+        <span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold">${escapeHtml(i.category || 'Umum')}</span>
+        <div class="font-mono-tech font-medium text-slate-800 mt-0.5">${escapeHtml(i.lot)}</div>
+      </td>
+      <td class="p-2.5"><strong>${escapeHtml(i.material)}</strong><div class="text-[11px] text-slate-500">${escapeHtml(i.supplier)}${i.usedInSpk ? ` • SPK: <span class="text-sky-600 font-mono-tech">${escapeHtml(i.usedInSpk)}</span>` : ''}</div></td>
+      <td class="p-2.5 whitespace-nowrap">${escapeHtml(i.qtyArrive || i.qty || '-')}${i.qtyCheck ? `<div class="text-[10.5px] text-slate-500">Cek: ${escapeHtml(i.qtyCheck)}</div>` : ''}</td>
+      <td class="p-2.5 whitespace-nowrap">${i.coaAttached ? '<span class="text-emerald-600 font-semibold">Ada</span>' : '<span class="text-rose-600 font-semibold">Belum</span>'}</td>
+      <td class="p-2.5 whitespace-nowrap">${statusPill(i.status)}</td>
+      <td class="p-2.5 whitespace-nowrap text-right">
+        <div class="inline-flex items-center gap-1">
+          <button onclick="previewIncoming('${i.id}')" class="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white text-[10.5px] font-semibold" title="Lihat / Cetak Form">Cetak</button>
+          <button onclick="loadIncomingToForm('${i.id}')" class="p-1 text-sky-600 hover:text-sky-800" title="Edit di Form"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+          <button onclick="deleteIncoming('${i.id}')" class="p-1 text-rose-500 hover:text-rose-700" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+        </div>
+      </td>
+    </tr>`).join('');
 }
 
 function filterIncomingTable() {
   const tb = document.getElementById('inc-tbody');
   if (!tb) return;
-  const stF = window.__incFilterStatus || 'Semua';
-  const qF = String(window.__incSearchQuery || '').trim().toLowerCase();
-  const list = state.incomingList.slice().reverse().filter(i => {
-    const okSt = stF === 'Semua' || i.status === stF;
-    const okQ = !qF || `${i.sj} ${i.supplier} ${i.material} ${i.lot} ${i.usedInSpk||''} ${i.notes||''}`.toLowerCase().includes(qF);
-    return okSt && okQ;
-  });
-  tb.innerHTML = list.length ? list.map(i => `
-    <tr class="hover:bg-slate-50">
-      <td class="p-2.5 whitespace-nowrap">${escapeHtml(i.date)}</td>
-      <td class="p-2.5 font-mono-tech font-medium">${escapeHtml(i.sj)}</td>
-      <td class="p-2.5">${escapeHtml(i.supplier)}</td>
-      <td class="p-2.5"><strong>${escapeHtml(i.material)}</strong><div class="text-slate-400 font-mono-tech">Lot: ${escapeHtml(i.lot)}${i.usedInSpk ? ` • SPK: <span class="text-sky-600">${escapeHtml(i.usedInSpk)}</span>` : ""}</div></td>
-      <td class="p-2.5 whitespace-nowrap">${escapeHtml(i.qty)}</td>
-      <td class="p-2.5">${i.coaAttached ? '<span class="text-emerald-600 font-semibold">Ada</span>' : '<span class="text-rose-600 font-semibold">Belum</span>'}</td>
-      <td class="p-2.5">${statusPill(i.status)}</td>
-      <td class="p-2.5 whitespace-nowrap flex items-center gap-1">
-        <button onclick="previewIncoming('${i.id}')" class="p-1 text-slate-700 hover:text-slate-900" title="Lihat Dokumen"><i data-lucide="eye" class="w-3.5 h-3.5"></i></button>
-        <button onclick="openEditIncomingModal('${i.id}')" class="p-1 text-sky-600 hover:text-sky-800" title="Edit"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
-        <button onclick="deleteIncoming('${i.id}')" class="p-1 text-rose-500 hover:text-rose-700" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-      </td>
-    </tr>`).join('') : `<tr><td colspan="8" class="p-6 text-center text-slate-400">Tidak ada data Incoming yang sesuai filter.</td></tr>`;
+  tb.innerHTML = buildIncomingTableRowsHtml();
   if (window.lucide) lucide.createIcons();
 }
 
@@ -7263,24 +7840,101 @@ function deleteIncoming(id) {
 function buildIncomingDocumentHtml(id) {
   const i = state.incomingList.find(x => x.id === id);
   if (!i) return '<p>Dokumen tidak ditemukan.</p>';
+  const checks = (i.checks && typeof i.checks === 'object') ? i.checks : buildDefaultIncChecks(i.category || 'Film');
+  const isOk = (i.judg === 'OK' || i.status === 'RELEASED');
   return `
-    <div class="text-xs text-slate-900 space-y-4">
-      <div class="border-b-2 border-slate-900 pb-2 flex justify-between">
-        <div class="flex items-center gap-2.5"><img src="${PNI_LOGO_SRC}" alt="PNI" class="h-9 w-auto object-contain shrink-0"/><div><div class="text-lg font-extrabold">PT PUTRA NAGA INDOTAMA</div><div class="text-[11px] text-slate-600">Incoming Material QC Inspection Report</div></div></div>
-        <div class="text-right font-mono-tech"><div>${escapeHtml(i.id)}</div><div>${escapeHtml(i.date)}</div></div>
+    <div class="bg-white text-slate-900 text-[11px] border-2 border-slate-900">
+      <!-- Top Header -->
+      <div class="grid grid-cols-12 border-b-2 border-slate-900">
+        <div class="col-span-4 p-2 border-r border-slate-900 flex flex-col justify-between">
+          <div class="flex items-center gap-2">
+            <img src="${PNI_LOGO_SRC}" alt="PNI" class="h-8 w-auto object-contain shrink-0"/>
+            <div>
+              <div class="text-[11px] font-extrabold leading-tight">PT. PUTRA NAGA INDOTAMA</div>
+              <div class="text-[7px] text-slate-600 leading-tight">ROTOGRAVURE PRINTING &amp; FLEXIBLE PACKAGING</div>
+            </div>
+          </div>
+          <div class="text-center font-bold text-[10px] mt-1">QC Dept</div>
+        </div>
+        <div class="col-span-5 p-2 border-r border-slate-900 flex flex-col items-center justify-center text-center">
+          <div class="text-base font-extrabold underline decoration-slate-900 underline-offset-4">Layout Inspection Sheet</div>
+          <div class="text-xs font-bold mt-1 tracking-wide">QC INCOMING</div>
+        </div>
+        <div class="col-span-3 grid grid-cols-2 text-[9px] text-center">
+          <div class="border-r border-slate-900 flex flex-col justify-between">
+            <div class="border-b border-slate-900 py-0.5 font-bold bg-slate-100">Diperiksa</div>
+            <div class="flex-1 flex items-end justify-center pb-1 font-semibold">${escapeHtml(i.diperiksaOleh || '')}</div>
+          </div>
+          <div class="flex flex-col justify-between">
+            <div class="border-b border-slate-900 py-0.5 font-bold bg-slate-100">Dibuat</div>
+            <div class="flex-1 flex items-end justify-center pb-1 font-semibold">${escapeHtml(i.dibuatOleh || '')}</div>
+          </div>
+        </div>
       </div>
-      <div class="grid grid-cols-2 gap-2 bg-slate-50 p-3 border rounded">
-        <div><strong>Supplier:</strong> ${escapeHtml(i.supplier)}</div>
-        <div><strong>No. SJ/PO:</strong> ${escapeHtml(i.sj)}</div>
-        <div><strong>Material:</strong> ${escapeHtml(i.material)}</div>
-        <div><strong>Lot Supplier:</strong> ${escapeHtml(i.lot)}</div>
-        <div><strong>No. SPK Terkait:</strong> ${escapeHtml(i.usedInSpk || '-')}</div>
-        <div><strong>Qty:</strong> ${escapeHtml(i.qty)}</div>
-        <div><strong>COA Supplier:</strong> ${i.coaAttached ? 'Terlampir &amp; Sesuai' : 'Belum Ada'}</div>
-        <div><strong>Keputusan:</strong> <strong>${escapeHtml(i.status)}</strong></div>
-        <div class="col-span-2"><strong>Hasil Cek Fisik:</strong> Ketebalan ${escapeHtml(i.thickness)} μm | Lebar ${escapeHtml(i.width)} mm | Dyne ${escapeHtml(i.dyne)}</div>
+
+      <!-- Meta 2x2 -->
+      <div class="grid grid-cols-12 border-b border-slate-900 text-[10.5px]">
+        <div class="col-span-7 px-2 py-1 border-b border-r border-slate-900"><strong>NO LOT :</strong> <span class="font-mono-tech ml-2">${escapeHtml(i.lot || '-')}</span></div>
+        <div class="col-span-5 px-2 py-1 border-b border-slate-900"><strong>Inspection date :</strong> <span class="ml-2">${escapeHtml(i.date || '-')}</span></div>
+        <div class="col-span-7 px-2 py-1 border-r border-slate-900"><strong>Item Name :</strong> <span class="font-bold ml-2">${escapeHtml(i.material || '-')}</span></div>
+        <div class="col-span-5 px-2 py-1"><strong>Supplier :</strong> <span class="ml-2">${escapeHtml(i.supplier || '-')}</span></div>
       </div>
-      <div class="border p-3 rounded"><strong>Catatan Pemeriksaan:</strong> ${escapeHtml(i.notes || '-')}</div>
+
+      <!-- Body Left Rail + 18 Rows -->
+      <div class="grid grid-cols-12">
+        <div class="col-span-3 border-r border-slate-900 flex flex-col text-[10px]">
+          <div class="p-2 border-b border-slate-900 h-[76px]">
+            <div class="font-bold">Jumlah Kedatangan :</div>
+            <div class="text-sm font-extrabold mt-1">${escapeHtml(i.qtyArrive || i.qty || '-')}</div>
+          </div>
+          <div class="p-2 border-b border-slate-900 h-[76px]">
+            <div class="font-bold">Jumlah Pengecekan :</div>
+            <div class="text-sm font-extrabold mt-1">${escapeHtml(i.qtyCheck || '-')}</div>
+          </div>
+          <div class="p-2 border-b border-slate-900 flex items-center gap-2 font-bold">
+            <span>Judg :</span>
+            <span class="inline-flex items-center gap-1">${isOk ? '☑' : '☐'} OK</span>
+            <span class="inline-flex items-center gap-1">${!isOk ? '☑' : '☐'} NG</span>
+          </div>
+          <div class="p-2 flex-1">
+            <div class="font-bold mb-1">Description :</div>
+            <div class="text-xs font-semibold whitespace-pre-wrap">${escapeHtml(i.description || i.notes || i.category || '-')}</div>
+          </div>
+        </div>
+        <div class="col-span-9">
+          <table class="w-full border-collapse text-[10px]">
+            <thead>
+              <tr class="bg-slate-200 border-b border-slate-900">
+                <th class="border-r border-slate-900 py-1 px-1.5 w-8 text-center">No</th>
+                <th class="border-r border-slate-900 py-1 px-2 text-left">Item Check</th>
+                <th class="border-r border-slate-900 py-1 px-2 w-40 text-center">Standard</th>
+                <th class="py-1 px-2 w-36 text-center">Actual</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${INC_ITEMS.map(it => {
+                const row = checks[it.key] || { std: it.stdDefault, act: it.actDefault };
+                const stdDisp = it.unit === 'dyne' && row.std && !/dyne/i.test(row.std) ? `${row.std} dyne` : (row.std || '-');
+                const actDisp = it.unit === 'dyne' && row.act && !/dyne/i.test(row.act) ? `${row.act} dyne` : (row.act || '-');
+                return `
+                  <tr class="border-b border-slate-400">
+                    <td class="border-r border-slate-900 py-1 px-1 text-center font-semibold">${it.no}</td>
+                    <td class="border-r border-slate-900 py-1 px-2">${escapeHtml(it.label)}${it.unit && it.unit !== 'dyne' ? ` <span class="text-slate-600">${escapeHtml(it.unit)}</span>` : ''}</td>
+                    <td class="border-r border-slate-900 py-1 px-2 text-center">${escapeHtml(stdDisp)}</td>
+                    <td class="py-1 px-2 text-center font-bold">${escapeHtml(actDisp)}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="border-t-2 border-slate-900 px-3 py-1 bg-slate-100 text-[9.5px] font-mono-tech flex justify-between">
+        <span><strong>PNI-FR-QC01-001/Rev.05</strong> &nbsp;&nbsp; tgl efektif 14-11-2024</span>
+        <span>${escapeHtml(i.category || '')}${i.sj ? ` · SJ: ${escapeHtml(i.sj)}` : ''}</span>
+      </div>
     </div>
   `;
 }
@@ -7288,18 +7942,25 @@ function buildIncomingDocumentHtml(id) {
 function previewIncoming(id) {
   const i = state.incomingList.find(x => x.id === id);
   if (!i) return;
-  openModal(`Preview Incoming QC — ${i.sj}`, paperWrap(buildIncomingDocumentHtml(id)), `
+  openModal(`Layout Inspection Sheet — ${i.material} (${i.lot})`, paperWrap(buildIncomingDocumentHtml(id)), `
     <button onclick="closeModal()" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
-    <button onclick="openEditIncomingModal('${escapeHtml(id)}')" class="px-4 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold flex items-center gap-1.5">
-      <i data-lucide="pencil" class="w-3.5 h-3.5"></i><span>Edit</span>
+    <button onclick="closeModal(); loadIncomingToForm('${escapeHtml(id)}');" class="px-4 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold flex items-center gap-1.5">
+      <i data-lucide="pencil" class="w-3.5 h-3.5"></i><span>Edit di Form</span>
     </button>
-    <button onclick="printIncoming('${escapeHtml(id)}')" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5">
+    <button onclick="printIncoming('${escapeHtml(id)}')" class="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5">
       <i data-lucide="printer" class="w-3.5 h-3.5"></i><span>Cetak / Simpan PDF</span>
     </button>
   `);
 }
 
 function printIncoming(id) {
+  let st = document.getElementById('dwg-print-page-style');
+  if (!st) {
+    st = document.createElement('style');
+    st.id = 'dwg-print-page-style';
+    document.head.appendChild(st);
+  }
+  st.textContent = '@media print { @page { size: A4 landscape; margin: 8mm; } }';
   printHtml(buildIncomingDocumentHtml(id));
 }
 
@@ -7451,9 +8112,14 @@ function renderTDS(el) {
   el.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="text-xs text-slate-600">Setiap perubahan standar Min/Max di TDS akan <strong>langsung diterapkan</strong> pada pengecekan PASS/FAIL Input Proses &amp; COA Otomatis.</div>
-      <button onclick="openTdsModal()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs">
-        <i data-lucide="plus" class="w-4 h-4"></i><span>Buat TDS Baru</span>
-      </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="openTdsGeneratorModal()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition">
+          <i data-lucide="sparkles" class="w-4 h-4"></i><span>Generator TDS Otomatis</span>
+        </button>
+        <button onclick="openTdsModal()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition">
+          <i data-lucide="plus" class="w-4 h-4"></i><span>Buat TDS Baru</span>
+        </button>
+      </div>
     </div>
 
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -7720,7 +8386,12 @@ function buildTdsDocumentHtml(id) {
         <div><span class="text-slate-500">Total Gramatur (GSM):</span> <strong class="font-mono-tech">${escapeHtml(t.gsm)} g/m²</strong></div>
         <div><span class="text-slate-500">Permeabilitas (WVTR):</span> <strong>${escapeHtml(t.wvtr)}</strong></div>
         <div><span class="text-slate-500">Umur Simpan (Shelf Life):</span> <strong>${escapeHtml(t.shelfLife)}</strong></div>
-        <div><span class="text-slate-500">Arah Gulungan:</span> <strong>${escapeHtml(t.unwindDir || '#1 Top First (Printed Out)')}</strong></div>
+        <div><span class="text-slate-500">Arah Gulungan (Unwind):</span> <strong>${escapeHtml(t.unwindDir || '#1 Top First (Printed Out)')}</strong></div>
+        ${t.variant ? `<div><span class="text-slate-500">Varian:</span> <strong>${escapeHtml(t.variant)}</strong></div>` : ''}
+        ${(t.rollWidth || t.rollLength || t.bagSize) ? `<div><span class="text-slate-500">Ukuran (Lebar × Panjang):</span> <strong class="font-mono-tech">${escapeHtml(t.bagSize || `${t.rollWidth || '-'} mm × ${t.rollLength || '-'}`)}</strong></div>` : ''}
+        ${t.pitch ? `<div><span class="text-slate-500">Pitch:</span> <strong class="font-mono-tech">${escapeHtml(t.pitch)} mm</strong></div>` : ''}
+        ${t.eyeMark ? `<div><span class="text-slate-500">Eye Mark:</span> <strong class="font-mono-tech">${escapeHtml(t.eyeMark)}</strong></div>` : ''}
+        ${t.bpomNote ? `<div class="sm:col-span-2 pt-1 border-t border-slate-200 text-slate-700"><span class="font-semibold">BPOM / Catatan:</span> ${escapeHtml(t.bpomNote)}</div>` : ''}
         ${t.revNote ? `<div class="sm:col-span-2 pt-1 border-t border-slate-200 text-amber-900"><span class="font-semibold">Catatan Revisi Desain:</span> ${escapeHtml(t.revNote)}</div>` : ''}
       </div>
 
@@ -8480,7 +9151,7 @@ const BAG_PARAM_PROFILES = {
   }
 };
 
-const BAG_FEAT_RULES_KEY = 'pni_bag_feat_rules_v1';
+const BAG_FEAT_RULES_KEY = 'pni_bag_feat_rules_v2';
 const BAG_FEAT_META = [
   { key: 'zip',  label: 'Zipper Lock' },
   { key: 'tn',   label: 'Tear Notch' },
@@ -8489,7 +9160,7 @@ const BAG_FEAT_META = [
 ];
 const DEFAULT_BAG_FEAT_RULES = {
   'Center Seal Gusset':      ['tn', 'hole'],
-  'Standing Pouch':          [],
+  'Standing Pouch':          ['zip', 'tn', 'rc'],
   'Three Side Seal':         ['zip', 'tn', 'hole', 'rc'],
   'Center Seal':             ['tn', 'hole'],
   'Flat Bottom (Box Pouch)': ['zip', 'tn', 'hole', 'rc']
@@ -8566,7 +9237,7 @@ function openSettingsBagFeaturesPopup() {
           </tbody>
         </table>
       </div>
-      <p class="text-[11px] text-slate-500">Tips: Jika seluruh kolom pada suatu template tidak dicentang (seperti <strong>Standing Pouch</strong> default), panel Fitur Opsional akan otomatis disembunyikan agar tampilan tetap ringkas.</p>
+      <p class="text-[11px] text-slate-500">Tips: Jika seluruh kolom pada suatu template tidak dicentang (seperti saat semua opsi dimatikan), panel Fitur Opsional akan otomatis disembunyikan agar tampilan tetap ringkas.</p>
     </div>`;
 
   const footer = `
@@ -10503,6 +11174,12 @@ function genSampleSpkNo() {
   return `SPK-SMP-${ym}-${seq}`;
 }
 
+function genMemoQcNo() {
+  const ym = new Date().toISOString().slice(2,7).replace('-','');
+  const seq = String((state.requestsList || []).length + 1).padStart(2,'0');
+  return `MEMO-QC-${ym}-${seq}`;
+}
+
 function sendSampleSpkToProcess(reqId) {
   const r = (state.requestsList || []).find(x => x.id === reqId);
   if (!r) return;
@@ -10532,19 +11209,20 @@ function sendSampleSpkToProcess(reqId) {
 }
 
 function renderRequests(el) {
-  const defaultSpk = genSampleSpkNo();
+  const defaultMemo = genMemoQcNo();
   el.innerHTML = `
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
-          <h2 class="text-sm font-bold text-slate-900">Buat Permintaan Trial / Sampel &amp; Terbitkan SPK</h2>
-          <p class="text-[11px] text-slate-500">Setiap permintaan otomatis menerbitkan <b>SPK Lengkap</b> (Struktur, Dimensi, Qty, Routing Proses &amp; Bill of Material).</p>
+          <h2 class="text-sm font-bold text-slate-900">Buat Memo Permintaan Sampel (QC / R&amp;D → PPIC)</h2>
+          <p class="text-[11px] text-slate-500">QC/R&amp;D menerbitkan <b>No. Memo QC</b> terlebih dahulu. Kolom <b>No. SPK dari PPIC</b> diisi setelah PPIC menerbitkan SPK resmi.</p>
         </div>
-        <span class="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-[11px] font-mono-tech font-bold">${escapeHtml(defaultSpk)}</span>
+        <span class="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-mono-tech font-bold">${escapeHtml(defaultMemo)}</span>
       </div>
       <form id="req-form" class="space-y-4 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div><label class="block font-semibold text-slate-600 mb-1">No. SPK</label><input name="spkNo" value="${escapeHtml(defaultSpk)}" required class="w-full px-3 py-2 border rounded-lg font-mono-tech font-semibold bg-slate-50"/></div>
+          <div><label class="block font-semibold text-indigo-700 mb-1">No. Memo QC</label><input name="memoNo" value="${escapeHtml(defaultMemo)}" required class="w-full px-3 py-2 border border-indigo-200 rounded-lg font-mono-tech font-bold bg-indigo-50/50 text-indigo-900"/></div>
+          <div><label class="block font-semibold text-slate-600 mb-1">No. SPK (dari PPIC) <span class="font-normal text-slate-400">· Opsional</span></label><input name="spkNo" placeholder="Diisi setelah SPK terbit dari PPIC" class="w-full px-3 py-2 border border-dashed border-slate-300 rounded-lg font-mono-tech bg-white"/></div>
           <div><label class="block font-semibold text-slate-600 mb-1">Pemohon</label><input name="requester" required placeholder="Nama / Divisi" class="w-full px-3 py-2 border rounded-lg"/></div>
           <div><label class="block font-semibold text-slate-600 mb-1">Customer</label><input name="customer" required placeholder="PT / Customer" class="w-full px-3 py-2 border rounded-lg"/></div>
           <div><label class="block font-semibold text-slate-600 mb-1">Prioritas</label>
@@ -10607,16 +11285,16 @@ function renderRequests(el) {
 
         <div><label class="block font-semibold text-slate-600 mb-1">Instruksi Kerja / Catatan Khusus SPK</label><input name="notes" placeholder="Misal: Pakai Seal Lock standing pouch, warna acuan Pantone 186 C, kirim 20 pcs ke customer..." class="w-full px-3 py-2 border rounded-lg"/></div>
 
-        <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-2"><i data-lucide="file-plus-2" class="w-4 h-4"></i><span>Ajukan &amp; Terbitkan SPK</span></button></div>
+        <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-2"><i data-lucide="file-plus-2" class="w-4 h-4"></i><span>Terbitkan Memo Permintaan Sampel</span></button></div>
       </form>
     </div>
 
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
-      <h3 class="text-sm font-bold text-slate-900 mb-3">Board Tracking Permintaan &amp; SPK Trial / Sampel</h3>
+      <h3 class="text-sm font-bold text-slate-900 mb-3">Board Tracking Memo Permintaan Sampel (Memo QC → SPK PPIC)</h3>
       <div class="overflow-x-auto">
         <table class="w-full text-xs">
           <thead><tr class="text-left text-slate-500 border-b bg-slate-50">
-            <th class="p-2.5">SPK / Tiket</th><th class="p-2.5">Customer &amp; Pemohon</th><th class="p-2.5">Item, Struktur &amp; Dimensi</th><th class="p-2.5">Proses &amp; Qty</th><th class="p-2.5">Target</th><th class="p-2.5">Prioritas</th><th class="p-2.5">Status</th><th class="p-2.5 text-right">Aksi</th>
+            <th class="p-2.5">No. Memo QC → No. SPK PPIC</th><th class="p-2.5">Customer &amp; Pemohon</th><th class="p-2.5">Item, Struktur &amp; Dimensi</th><th class="p-2.5">Proses &amp; Qty</th><th class="p-2.5">Target</th><th class="p-2.5">Prioritas</th><th class="p-2.5">Status</th><th class="p-2.5 text-right">Aksi</th>
           </tr></thead>
           <tbody class="divide-y divide-slate-100">
             ${state.requestsList.slice().reverse().map(r => {
@@ -10624,8 +11302,10 @@ function renderRequests(el) {
               return `
               <tr class="${r.priority === 'Top Urgent' ? 'bg-red-50/50' : ''}">
                 <td class="p-2.5 font-mono-tech whitespace-nowrap">
-                  <div class="font-bold text-sky-800">${escapeHtml(r.spkNo || r.id)}</div>
-                  <div class="text-[10px] text-slate-400">${escapeHtml(r.id)}</div>
+                  <div class="font-bold text-indigo-800">${escapeHtml(r.memoNo || r.id)}</div>
+                  ${r.spkNo
+                    ? `<div class="text-[10.5px] font-semibold text-emerald-700 mt-0.5">→ ${escapeHtml(r.spkNo)}</div>`
+                    : `<button type="button" onclick="openEditRequestModal('${r.id}')" class="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[9.5px] font-sans font-semibold transition" title="Klik untuk input No. SPK setelah diterbitkan PPIC">Menunggu SPK PPIC</button>`}
                 </td>
                 <td class="p-2.5"><strong>${escapeHtml(r.customer)}</strong><div class="text-slate-500 text-[11px]">${escapeHtml(r.requester)}</div></td>
                 <td class="p-2.5">
@@ -10644,12 +11324,14 @@ function renderRequests(el) {
                 <td class="p-2.5">${statusPill(r.priority)}</td>
                 <td class="p-2.5">
                   <select onchange="updateReqStatus('${r.id}', this.value)" class="px-2 py-1 border rounded-lg text-xs bg-white font-medium">
-                    ${['Pending','Dijadwalkan','Proses Uji','Laporan Selesai','Terkirim'].map(s => `<option ${r.status===s?'selected':''}>${s}</option>`).join('')}
+                    ${['Menunggu SPK PPIC','Pending','Dijadwalkan','Proses Uji','Laporan Selesai','Terkirim'].map(s => `<option ${r.status===s?'selected':''}>${s}</option>`).join('')}
                   </select>
                 </td>
                 <td class="p-2.5 text-right whitespace-nowrap">
                   <div class="inline-flex items-center gap-1">
                     <button onclick="previewRequest('${r.id}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-[11px] inline-flex items-center gap-1" title="Lihat & Cetak SPK"><i data-lucide="file-text" class="w-3.5 h-3.5"></i><span>SPK</span></button>
+                    <button onclick="openSampleMemoModal('${r.id}')" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-semibold text-[11px] inline-flex items-center gap-1" title="Buat & Cetak Auto Memo Sample (format SPK Operator)"><i data-lucide="clipboard-list" class="w-3.5 h-3.5"></i><span>Memo</span></button>
+                    <button onclick="openShippingLabelFromRequest('${r.id}')" class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-[11px] inline-flex items-center gap-1" title="Cetak Label Pengiriman Sample"><i data-lucide="truck" class="w-3.5 h-3.5"></i><span>Kirim</span></button>
                     <button onclick="openEditRequestModal('${r.id}')" class="p-1 text-sky-600 hover:text-sky-800" title="Edit"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
                     <button onclick="deleteRequest('${r.id}')" class="p-1 text-rose-500 hover:text-rose-700" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                   </div>
@@ -10669,9 +11351,12 @@ function renderRequests(el) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const procs = Array.from(e.target.querySelectorAll('input[name="processes"]:checked')).map(cb => cb.value);
+    const rawSpk = String(fd.get('spkNo') || '').trim().toUpperCase();
+    const memoNo = String(fd.get('memoNo') || genMemoQcNo()).trim().toUpperCase();
     const newReq = {
       id: 'REQ-2612-' + String(state.requestsList.length + 11).padStart(2,'0'),
-      spkNo: String(fd.get('spkNo') || genSampleSpkNo()).trim().toUpperCase(),
+      memoNo,
+      spkNo: rawSpk,
       date: new Date().toISOString().slice(0,10),
       requester: fd.get('requester'), customer: fd.get('customer'),
       type: fd.get('type'), item: fd.get('item'),
@@ -10685,13 +11370,13 @@ function renderRequests(el) {
       notes: fd.get('notes'),
       targetDate: fd.get('targetDate'), pic: fd.get('pic'),
       priority: fd.get('priority'),
-      status: 'Dijadwalkan',
-      releasedToQueue: true
+      status: rawSpk ? 'Dijadwalkan' : 'Menunggu SPK PPIC',
+      releasedToQueue: Boolean(rawSpk)
     };
     const autoInfo = autoProvisionSpkDocs(newReq);
     state.requestsList.push(newReq);
     saveState();
-    toast(`SPK ${newReq.spkNo} terbit • TDS ${autoInfo.tdsAction} • Tech Drawing siap • Masuk antrean QC Produksi`);
+    toast(`Memo ${newReq.memoNo} terbit${newReq.spkNo ? ' → SPK ' + newReq.spkNo : ' (menunggu No. SPK dari PPIC)'} • TDS ${autoInfo.tdsAction}${isBagFormRequest(newReq) ? ' • Tech Drawing siap' : ''}`);
     renderView();
     previewRequest(newReq.id);
   });
@@ -10744,11 +11429,11 @@ function autoProvisionSpkDocs(req) {
     tds = {
       id: 'TDS-' + Date.now().toString().slice(-4) + Math.floor(Math.random()*90+10),
       code: 'TDS-' + cleanSpk,
-      productName: req.item || ('Produk ' + req.spkNo),
+      productName: req.item || ('Produk ' + (req.spkNo || req.memoNo || req.id)),
       customer: req.customer || '-',
       structure: req.structure || 'PET 12 / VMPET 12 / LLDPE 50',
       designRev: 'Rev.00',
-      revNote: 'Draft otomatis dari Permintaan & SPK ' + req.spkNo,
+      revNote: 'Draft otomatis dari Memo Permintaan Sampel ' + (req.memoNo || req.spkNo || req.id),
       designImage: '',
       designRevHistory: [],
       thickness: 74,
@@ -10779,39 +11464,56 @@ function autoProvisionSpkDocs(req) {
   }
   req.tdsId = tds.id;
 
-  // 2) Auto-prepare Tech Drawing Bag spec tied to SPK
-  const dim = parseDimsForDrawing(req.dimensions);
-  req.drawingSpec = {
-    code: 'TD-' + cleanSpk,
-    rev: '00',
-    productName: req.item || tds.productName,
-    customer: req.customer || tds.customer,
-    structure: req.structure || tds.structure,
-    width: dim.width,
-    height: dim.height,
-    gusset: dim.gusset,
-    bagType: dim.gusset > 0 ? 'Standing Pouch' : ((state.drawing && state.drawing.bagType) || '3 Side Seal')
-  };
-  if (state.drawing && typeof state.drawing === 'object') {
-    Object.assign(state.drawing, {
-      code: req.drawingSpec.code,
-      rev: req.drawingSpec.rev,
-      productName: req.drawingSpec.productName,
-      customer: req.drawingSpec.customer,
-      structure: req.drawingSpec.structure,
-      width: req.drawingSpec.width,
-      height: req.drawingSpec.height,
-      gusset: req.drawingSpec.gusset,
-      bagType: req.drawingSpec.bagType
-    });
+  // 2) Auto-prepare Tech Drawing spec ONLY for Bag form (Bag Making)
+  if (isBagFormRequest(req)) {
+    const dim = parseDimsForDrawing(req.dimensions);
+    req.drawingSpec = {
+      code: 'TD-' + cleanSpk,
+      rev: '00',
+      productName: req.item || tds.productName,
+      customer: req.customer || tds.customer,
+      structure: req.structure || tds.structure,
+      width: dim.width,
+      height: dim.height,
+      gusset: dim.gusset,
+      bagType: dim.gusset > 0 ? 'Standing Pouch' : ((state.drawing && state.drawing.bagType) || '3 Side Seal')
+    };
+    if (state.drawing && typeof state.drawing === 'object') {
+      Object.assign(state.drawing, {
+        code: req.drawingSpec.code,
+        rev: req.drawingSpec.rev,
+        productName: req.drawingSpec.productName,
+        customer: req.drawingSpec.customer,
+        structure: req.drawingSpec.structure,
+        width: req.drawingSpec.width,
+        height: req.drawingSpec.height,
+        gusset: req.drawingSpec.gusset,
+        bagType: req.drawingSpec.bagType
+      });
+    }
+  } else {
+    req.drawingSpec = null;
   }
 
   return { tds, tdsAction };
 }
 
+function isBagFormRequest(req) {
+  if (!req) return false;
+  const procs = Array.isArray(req.processes) ? req.processes : [];
+  if (procs.some(p => /bag\s*making/i.test(String(p)))) return true;
+  const txt = `${req.item || ''} ${req.productName || ''} ${req.format || ''} ${req.form || ''} ${req.packagingType || ''} ${req.notes || ''}`;
+  if (/\b(bag|pouch|sachet|gusset|standing|zipper|spout|center\s*seal|three\s*side|four\s*side|3ss|4ss|flat\s*bottom|box\s*pouch)\b/i.test(txt)) return true;
+  return false;
+}
+
 function openDrawingForReq(reqId) {
   const r = (state.requestsList || []).find(x => x.id === reqId);
   if (!r) return;
+  if (!isBagFormRequest(r)) {
+    toast('Tech Drawing hanya tersedia untuk form Bag (proses Bag Making)', 'info');
+    return;
+  }
   const dim = parseDimsForDrawing(r.dimensions);
   const spec = r.drawingSpec || {
     code: 'TD-' + String(r.spkNo || r.id || '').replace(/[^A-Z0-9]/gi, '').slice(-6),
@@ -11898,7 +12600,7 @@ function renderInventory(el) {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="openBatchQuarantineLabelModal()" class="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold flex items-center gap-1.5"><i data-lucide="qr-code" class="w-4 h-4"></i><span>Label Massal</span></button>
-          <button type="button" onclick="exportInventoryCsv()" class="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export CSV</span></button>
+          <button type="button" onclick="exportInventoryCsv()" class="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Excel</span></button>
           <button onclick="openAddInventoryModal()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs">
             <i data-lucide="plus" class="w-4 h-4"></i><span>Tambah Barang Hold / Return</span>
           </button>
@@ -14893,7 +15595,7 @@ function previewRequest(id) {
   openModal(`SPK Trial / Sampel — ${spkNo}`, paperWrap(html), `
     <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
     ${r.tdsId ? `<button onclick="previewTDS('${escapeHtml(r.tdsId)}')" class="px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold">Lihat TDS</button>` : ''}
-    <button onclick="openDrawingForReq('${escapeHtml(r.id)}')" class="px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold">Tech Drawing</button>
+    ${isBagFormRequest(r) ? `<button onclick="openDrawingForReq('${escapeHtml(r.id)}')" class="px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold">Tech Drawing</button>` : ''}
     <button onclick="releaseSampleSpkToQueue('${escapeHtml(r.id)}')" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"><i data-lucide="send" class="w-3.5 h-3.5"></i><span>${r.releasedToQueue ? 'Lihat di Antrean' : 'Rilis SPK ke Antrean'}</span></button>
     <button onclick="openEditRequestModal('${escapeHtml(r.id)}')" class="px-3.5 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold flex items-center gap-1.5"><i data-lucide="pencil" class="w-3.5 h-3.5"></i><span>Edit</span></button>
     <button onclick="printActivePreview()" class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5"><i data-lucide="printer" class="w-3.5 h-3.5"></i><span>Cetak / PDF SPK</span></button>
@@ -14904,15 +15606,16 @@ function openEditRequestModal(id) {
   const r = state.requestsList.find(x => x.id === id);
   if (!r) return;
   const procs = Array.isArray(r.processes) && r.processes.length ? r.processes : ['Printing','Laminasi','Slitting','Bag Making'];
-  openModal(`Edit SPK / Permintaan — ${r.spkNo || r.id}`, `
+  openModal(`Edit Memo Permintaan Sampel — ${r.memoNo || r.id}`, `
     <form id="edit-req-form" class="space-y-3 text-xs">
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div><label class="block font-semibold mb-1">No. SPK</label><input name="spkNo" value="${escapeHtml(r.spkNo || ('SPK-'+r.id))}" required class="w-full px-3 py-1.5 border rounded-lg font-mono-tech font-semibold"/></div>
+        <div><label class="block font-semibold text-indigo-700 mb-1">No. Memo QC</label><input name="memoNo" value="${escapeHtml(r.memoNo || r.id)}" required class="w-full px-3 py-1.5 border border-indigo-200 bg-indigo-50/40 rounded-lg font-mono-tech font-bold text-indigo-900"/></div>
+        <div><label class="block font-semibold text-emerald-700 mb-1">No. SPK (dari PPIC)</label><input name="spkNo" value="${escapeHtml(r.spkNo || '')}" placeholder="Diisi setelah SPK terbit dari PPIC" class="w-full px-3 py-1.5 border border-emerald-200 rounded-lg font-mono-tech font-semibold"/></div>
         <div><label class="block font-semibold mb-1">Prioritas</label><select name="priority" class="w-full px-3 py-1.5 border rounded-lg">${['Normal','Urgent','Top Urgent'].map(x => `<option ${r.priority===x?'selected':''}>${x}</option>`).join('')}</select></div>
         <div><label class="block font-semibold mb-1">Pemohon</label><input name="requester" value="${escapeHtml(r.requester)}" required class="w-full px-3 py-1.5 border rounded-lg"/></div>
         <div><label class="block font-semibold mb-1">Customer</label><input name="customer" value="${escapeHtml(r.customer)}" required class="w-full px-3 py-1.5 border rounded-lg"/></div>
         <div><label class="block font-semibold mb-1">Jenis</label><select name="type" class="w-full px-3 py-1.5 border rounded-lg">${['Trial Produksi','Sampel Lab','Sampel Customer','Evaluasi Material'].map(x => `<option ${r.type===x?'selected':''}>${x}</option>`).join('')}</select></div>
-        <div><label class="block font-semibold mb-1">Status</label><select name="status" class="w-full px-3 py-1.5 border rounded-lg font-semibold">${['Pending','Dijadwalkan','Proses Uji','Laporan Selesai','Terkirim'].map(x => `<option ${r.status===x?'selected':''}>${x}</option>`).join('')}</select></div>
+        <div><label class="block font-semibold mb-1">Status</label><select name="status" class="w-full px-3 py-1.5 border rounded-lg font-semibold">${['Menunggu SPK PPIC','Pending','Dijadwalkan','Proses Uji','Laporan Selesai','Terkirim'].map(x => `<option ${r.status===x?'selected':''}>${x}</option>`).join('')}</select></div>
         <div class="sm:col-span-2"><label class="block font-semibold mb-1">Nama Item / Produk</label><input name="item" value="${escapeHtml(r.item)}" required class="w-full px-3 py-1.5 border rounded-lg"/></div>
         <div><label class="block font-semibold mb-1">Struktur Material</label><input name="structure" value="${escapeHtml(r.structure || '')}" class="w-full px-3 py-1.5 border rounded-lg font-mono-tech"/></div>
         <div><label class="block font-semibold mb-1">Dimensi / Ukuran</label><input name="dimensions" value="${escapeHtml(r.dimensions || '')}" class="w-full px-3 py-1.5 border rounded-lg font-mono-tech"/></div>
@@ -14961,8 +15664,11 @@ function saveEditRequest(id) {
   if (!r) return;
   const fd = new FormData(f);
   const procs = Array.from(f.querySelectorAll('input[name="processes"]:checked')).map(cb => cb.value);
+  const nextSpk = String(fd.get('spkNo') || '').trim().toUpperCase();
+  const nextStatus = String(fd.get('status') || r.status);
   Object.assign(r, {
-    spkNo: String(fd.get('spkNo') || r.spkNo || ('SPK-'+r.id)).trim().toUpperCase(),
+    memoNo: String(fd.get('memoNo') || r.memoNo || r.id).trim().toUpperCase(),
+    spkNo: nextSpk,
     requester: fd.get('requester'), customer: fd.get('customer'),
     type: fd.get('type'), priority: fd.get('priority'),
     item: fd.get('item'), structure: fd.get('structure'),
@@ -14975,15 +15681,17 @@ function saveEditRequest(id) {
     processes: procs.length ? procs : ['Printing','Laminasi','Slitting','Bag Making'],
     bom: collectReqBomRows('edit-req-bom-tbody'),
     notes: fd.get('notes'), targetDate: fd.get('targetDate'),
-    pic: fd.get('pic'), status: fd.get('status')
+    pic: fd.get('pic'),
+    status: (nextSpk && nextStatus === 'Menunggu SPK PPIC') ? 'Dijadwalkan' : nextStatus,
+    releasedToQueue: Boolean(nextSpk)
   });
-  saveState(); closeModal(); toast(`SPK / Permintaan ${r.spkNo} diperbarui`); renderView();
+  saveState(); closeModal(); toast(`Memo ${r.memoNo}${r.spkNo ? ' → SPK ' + r.spkNo : ''} diperbarui`); renderView();
 }
 
 function deleteRequest(id) {
   const r = (state.requestsList || []).find(x => x.id === id);
   if (!r) return;
-  openDeleteConfirm('Hapus Permintaan & SPK', `SPK ${r.spkNo || r.id} — ${r.product || ''} akan dihapus permanen.`, () => {
+  openDeleteConfirm('Hapus Memo Permintaan Sampel', `Memo ${r.memoNo || r.id}${r.spkNo ? ' / SPK ' + r.spkNo : ''} — ${r.item || ''} akan dihapus permanen.`, () => {
     state.requestsList = state.requestsList.filter(x => x.id !== id);
     saveState(); toast('Permintaan dihapus', 'info'); renderView();
   });
@@ -15398,19 +16106,56 @@ function deleteMIR(id) {
   });
 }
 
-// ==================== EXPORT CSV (EXCEL) ====================
-function downloadCsv(filename, headers, rows) {
-  const esc = v => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
-  const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+// ==================== EXPORT EXCEL (.XLSX / .XLS OFFLINE FALLBACK) ====================
+function downloadExcel(filenameBase, sheetName, headers, rows) {
+  const cleanBase = String(filenameBase || 'export_pni_qms').replace(/\.(csv|xlsx|xls)$/i, '');
+  const cleanSheet = String(sheetName || 'Data').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Data';
+  const safeHeaders = Array.isArray(headers) ? headers : [];
+  const safeRows = Array.isArray(rows) ? rows : [];
+
+  // 1) Genuine .xlsx via SheetJS when available
+  if (window.XLSX && window.XLSX.utils && typeof window.XLSX.writeFile === 'function') {
+    const aoa = [safeHeaders, ...safeRows.map(r => r.map(v => v === null || v === undefined ? '' : v))];
+    const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = safeHeaders.map((h, ci) => {
+      let maxLen = String(h || '').length;
+      safeRows.slice(0, 200).forEach(r => {
+        const len = String(r[ci] === null || r[ci] === undefined ? '' : r[ci]).length;
+        if (len > maxLen) maxLen = len;
+      });
+      return { wch: Math.min(48, Math.max(11, maxLen + 3)) };
+    });
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, cleanSheet);
+    window.XLSX.writeFile(wb, `${cleanBase}.xlsx`);
+    return 'xlsx';
+  }
+
+  // 2) Clean styled Excel fallback (.xls) that works 100% offline
+  const escXml = v => String(v === null || v === undefined ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const thead = '<tr>' + safeHeaders.map(h =>
+    `<th style="background:#0f172a;color:#ffffff;font-weight:bold;border:1px solid #cbd5e1;padding:6px 8px;text-align:left;">${escXml(h)}</th>`
+  ).join('') + '</tr>';
+  const tbody = safeRows.map((r, ri) =>
+    '<tr>' + r.map(v =>
+      `<td style="background:${ri % 2 === 1 ? '#f8fafc' : '#ffffff'};border:1px solid #cbd5e1;padding:5px 8px;vertical-align:top;">${escXml(v)}</td>`
+    ).join('') + '</tr>'
+  ).join('');
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:10pt;}</style></head>
+<body><table><thead>${thead}</thead><tbody>${tbody}</tbody></table></body></html>`;
+  const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = filename;
+  a.download = `${cleanBase}.xls`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 1200);
+  return 'xls';
+}
+
+function downloadCsv(filename, headers, rows) {
+  return downloadExcel(filename, 'Data', headers, rows);
 }
 
 function exportProcessLogsCsv() {
@@ -15420,8 +16165,8 @@ function exportProcessLogsCsv() {
     l.tdsId || '', l.designRevUsed || '', l.statusSpk || '', l.overall || '',
     summarizeProcessValues(l), l.notes || ''
   ]);
-  downloadCsv(`pni_qms_hasil_proses_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
-  toast(`Export CSV berhasil (${rows.length} log proses)`);
+  const ext = downloadExcel(`pni_qms_hasil_proses_${new Date().toISOString().slice(0,10)}`, 'Hasil Proses QC', headers, rows);
+  toast(`Export Excel (.${ext}) berhasil (${rows.length} log proses)`);
 }
 
 function exportIncomingCsv() {
@@ -15431,8 +16176,8 @@ function exportIncomingCsv() {
     i.thickness || '', i.width || '', i.dyne || '', i.usedInSpk || '',
     i.coaAttached ? 'Ada' : 'Belum', i.status, i.notes || ''
   ]);
-  downloadCsv(`pni_qms_incoming_qc_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
-  toast(`Export CSV berhasil (${rows.length} data incoming)`);
+  const ext = downloadExcel(`pni_qms_incoming_qc_${new Date().toISOString().slice(0,10)}`, 'Incoming QC', headers, rows);
+  toast(`Export Excel (.${ext}) berhasil (${rows.length} data incoming)`);
 }
 
 function exportInventoryCsv() {
@@ -15442,8 +16187,8 @@ function exportInventoryCsv() {
     i.qty, i.unit, i.location, i.status, i.targetDate || '', i.reason || '',
     (i.ncr && i.ncr.disposition) || '', (i.ncr && i.ncr.severity) || ''
   ]);
-  downloadCsv(`pni_qms_hold_karantina_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
-  toast(`Export CSV berhasil (${rows.length} item karantina)`);
+  const ext = downloadExcel(`pni_qms_hold_karantina_${new Date().toISOString().slice(0,10)}`, 'Hold & Karantina', headers, rows);
+  toast(`Export Excel (.${ext}) berhasil (${rows.length} item karantina)`);
 }
 
 // ==================== BACKUP & RESET ====================
@@ -15939,7 +16684,7 @@ function buildQmsAiContext() {
     `- Return Barang Bag Aktif: ${retActive.length}`,
     ...retActive.slice(0, 6).map(r => `  * ${r.id || '-'} | ${r.customer || '-'} | ${r.product || '-'} | Status: ${r.status} | Keluhan: ${r.defect || r.complaint || '-'}`),
     `- Top 5 Defect: ${topDefects.join('; ') || 'Belum ada data defect'}`,
-    `- Jumlah Master TDS: ${(state.tdsList || []).length}, Incoming QC: ${(state.incomingList || []).length}, Permintaan & SPK: ${(state.requestsList || []).length}`
+    `- Jumlah Master TDS: ${(state.tdsList || []).length}, Incoming QC: ${(state.incomingList || []).length}, Memo Permintaan Sampel: ${(state.requestsList || []).length}`
   ].join('\n');
 }
 
@@ -16616,16 +17361,10 @@ function recordAuditLog(action, target, detail) {
 function exportAuditLogCsv() {
   const logs = getAuditLogsSafe();
   if (!logs.length) { toast('Belum ada riwayat perubahan', 'warning'); return; }
-  const rows = [['ID','Waktu','Pengguna','Aksi','Target','Detail']];
-  logs.forEach(l => rows.push([l.id, l.ts, l.user, l.action, l.target, l.detail]));
-  if (typeof downloadCsv === 'function') downloadCsv('PNI_QMS_Audit_Log.csv', rows);
-  else {
-    const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g,'""')}"`).join(',')).join('\r\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = 'PNI_QMS_Audit_Log.csv';
-    a.click();
-  }
+  const headers = ['ID','Waktu','Pengguna','Aksi','Target','Detail'];
+  const rows = logs.map(l => [l.id, l.ts, l.user, l.action, l.target, l.detail]);
+  const ext = downloadExcel(`PNI_QMS_Audit_Log_${new Date().toISOString().slice(0,10)}`, 'Audit Log', headers, rows);
+  toast(`Export Excel (.${ext}) Audit Log berhasil (${rows.length} baris)`);
 }
 function openAuditLogModal() {
   const logs = getAuditLogsSafe();
@@ -16633,7 +17372,7 @@ function openAuditLogModal() {
     <div class="space-y-3 text-xs">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-slate-500">Merekam otomatis hingga 300 aktivitas penting terakhir (ACC COA, Edit NCR/Hold, Hapus data).</p>
-        <button type="button" onclick="exportAuditLogCsv()" class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>Export CSV</button>
+        <button type="button" onclick="exportAuditLogCsv()" class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>Export Excel</button>
       </div>
       <div class="overflow-x-auto border border-slate-200 rounded-xl max-h-[60vh]">
         <table class="w-full text-xs">
@@ -16934,10 +17673,10 @@ const MOBILE_VIEW_INFO = {
   dashboard: ['layout-dashboard', 'Beranda', 'Ringkasan harian', 'bg-sky-100 text-sky-700'],
   workarea:  ['layout-grid', 'Area Kerja', 'Monitoring status mesin 4 proses', 'bg-amber-100 text-amber-700'],
   settings:  ['settings', 'Pengaturan', 'Tema & kolom pengecekan dinamis', 'bg-slate-100 text-slate-700'],
-  requests:  ['clipboard-list', 'Permintaan & SPK', 'Buat & pantau sampel customer / SPK', 'bg-indigo-100 text-indigo-700'],
+  requests:  ['clipboard-list', 'Memo Sampel', 'Terbitkan Memo QC & input No. SPK PPIC', 'bg-indigo-100 text-indigo-700'],
   tds:       ['sliders', 'Master TDS', 'Standar spesifikasi COA produk', 'bg-violet-100 text-violet-700'],
   colors:    ['palette', 'Standar Warna', 'Pustaka Lab / Delta E & Pantone', 'bg-pink-100 text-pink-700'],
-  drawing:   ['ruler', 'Drawing Bag', 'Tech drawing dimensi & unwind roll', 'bg-cyan-100 text-cyan-700'],
+  drawing:   ['ruler', 'Drawing Bag', 'Tech drawing dimensi khusus form bag', 'bg-cyan-100 text-cyan-700'],
   mir:       ['scan-search', 'Identifikasi Material', 'Pemeriksaan struktur & layer bahan', 'bg-teal-100 text-teal-700'],
   trials:    ['microscope', 'Catatan Trial', 'Evaluasi material & hasil uji mesin', 'bg-blue-100 text-blue-700'],
   compliance:['shield-check', 'Migrasi & Barrier', 'Masa berlaku Migrasi (1 thn) & O2TR/WVTR (3 bln)', 'bg-teal-100 text-teal-700'],
@@ -17995,7 +18734,7 @@ function renderCpar(el) {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="exportCparCsv()" class="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5">
-            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export CSV</span>
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i><span>Export Excel</span>
           </button>
           <button type="button" onclick="openCparFormModal(null)" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs">
             <i data-lucide="plus" class="w-3.5 h-3.5"></i><span>Buat CPAR Baru</span>
@@ -18374,20 +19113,12 @@ function previewCpar(id) {
 function exportCparCsv() {
   ensureCparState();
   const headers = ['No CPAR','Tanggal','Target','Sumber','Referensi','Dept','PIC','Severity','Status','Temuan','Why 1','Why 2','Why 3','Why 4','Why 5','Koreksi','CAPA','Hasil Verifikasi','Tgl Verifikasi'];
-  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = (state.cparList || []).map(c => [
     c.cparNo, c.date, c.dueDate, c.source, c.refNo, c.dept, c.pic, c.severity, c.status,
     c.finding, c.why1, c.why2, c.why3, c.why4, c.why5, c.correction, c.capa, c.verifyResult, c.verifyDate
-  ].map(esc).join(','));
-  const csv = [headers.join(','), ...rows].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `PNI_CPAR_${new Date().toISOString().slice(0,10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-  toast('CSV CPAR berhasil diunduh!');
+  ]);
+  const ext = downloadExcel(`PNI_CPAR_${new Date().toISOString().slice(0,10)}`, 'CPAR CAPA', headers, rows);
+  toast(`Export Excel (.${ext}) CPAR berhasil (${rows.length} baris)!`);
 }
 
 
@@ -21261,8 +21992,12 @@ function renderProcCheckSheetModal(preserveScroll = false) {
       </div>
     </div>`;
 
+  const slittingLabelBtns = proc === 'Slitting' ? `
+    <button type="button" onclick="openSlittingRollLabelsModal(__procCsDraft)" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="tag" class="w-3.5 h-3.5"></i><span>Label Roll</span></button>
+    <button type="button" onclick="openShippingLabelFromSlitting(__procCsDraft)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="truck" class="w-3.5 h-3.5"></i><span>Label Kirim</span></button>` : '';
   const footer = `
     <button type="button" onclick="closeModal()" class="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
+    ${slittingLabelBtns}
     <button type="button" onclick="printProcCheckSheet(__procCsDraft)" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="printer" class="w-3.5 h-3.5"></i><span>Cetak / PDF A4 Landscape</span></button>
     <button type="button" onclick="saveProcCheckSheet()" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Simpan Check Sheet</button>`;
 
@@ -24287,6 +25022,828 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', applyLoginWallpaper);
 } else {
   applyLoginWallpaper();
+}
+
+
+// ==================== GENERATOR TDS OTOMATIS (AUTO-CALCULATE) ====================
+const TDS_FILM_DENSITY = [
+  { key: 'VMPET', re: /\bvm\s*pet\b|\bmet\s*pet\b/i, rho: 1.40, label: 'VMPET' },
+  { key: 'PET',   re: /\bpet\b/i,                    rho: 1.40, label: 'PET' },
+  { key: 'VMOPP', re: /\bvm\s*opp\b|\bvm\s*bopp\b/i, rho: 0.91, label: 'VMOPP' },
+  { key: 'MOPP',  re: /\bmopp\b|\bmatte\s*opp\b/i,   rho: 0.91, label: 'MOPP' },
+  { key: 'BOPP',  re: /\bb?opp\b/i,                  rho: 0.91, label: 'BOPP' },
+  { key: 'VMCPP', re: /\bvm\s*cpp\b/i,               rho: 0.90, label: 'VMCPP' },
+  { key: 'CPP',   re: /\bcpp\b/i,                    rho: 0.90, label: 'CPP' },
+  { key: 'HDPE',  re: /\bhdpe\b/i,                   rho: 0.95, label: 'HDPE' },
+  { key: 'LLDPE', re: /\blldpe\b|\bldpe\b|\bpe\b/i,  rho: 0.92, label: 'LLDPE' },
+  { key: 'NY',    re: /\bny\b|\bnylon\b|\bopa\b/i,   rho: 1.14, label: 'NY/Nylon' },
+  { key: 'ALU',   re: /\balu\b|\bal\b|\balufoil\b|\bfoil\b/i, rho: 2.71, label: 'ALU Foil' },
+  { key: 'PAPER', re: /\bkraft\b|\bpaper\b|\bkertas\b/i, rho: 0.75, label: 'Paper' }
+];
+
+function parseStructureSpecs(structureStr) {
+  const raw = String(structureStr || '').trim();
+  const parts = raw.split(/[\/+]/).map(s => s.trim()).filter(Boolean);
+  const layers = [];
+  let totalThick = 0;
+  let filmGsm = 0;
+  let hasAlu = false;
+  let hasMet = false;
+  let sealantThick = 0;
+
+  parts.forEach(part => {
+    const numMatch = part.match(/(\d+(?:[.,]\d+)?)/);
+    const thick = numMatch ? parseFloat(numMatch[1].replace(',', '.')) : 12;
+    let mat = TDS_FILM_DENSITY.find(m => m.re.test(part));
+    if (!mat) mat = { key: 'GEN', rho: 0.95, label: part.replace(/(\d+(?:[.,]\d+)?)/g, '').trim() || 'Film' };
+    if (mat.key === 'ALU') hasAlu = true;
+    if (mat.key === 'VMPET' || mat.key === 'VMOPP' || mat.key === 'VMCPP') hasMet = true;
+    const gsm = Number((thick * mat.rho).toFixed(2));
+    layers.push({ raw: part, material: mat.label, thickness: thick, density: mat.rho, gsm });
+    totalThick += thick;
+    filmGsm += gsm;
+  });
+
+  if (layers.length) {
+    sealantThick = layers[layers.length - 1].thickness;
+  }
+  const glueCount = Math.max(0, layers.length - 1);
+  const glueGsm = Number((glueCount * 2.2).toFixed(1));
+  const totalGsm = Number((filmGsm + glueGsm).toFixed(1));
+  const wvtr = hasAlu ? '≤ 0.5 g/m²·24h' : (hasMet ? '≤ 1.2 g/m²·24h' : '≤ 6.0 g/m²·24h');
+  const o2tr = hasAlu ? '≤ 0.5 cc/m²·24h' : (hasMet ? '≤ 1.5 cc/m²·24h' : '≤ 25 cc/m²·24h');
+  const hasOppCpp = /\bopp\b/i.test(raw) && /\bcpp\b/i.test(raw);
+  const bondMin = hasAlu ? 150 : (hasOppCpp ? 80 : 100);
+  const sealMin = sealantThick >= 70 ? 2000 : (sealantThick >= 40 ? 1500 : 800);
+  const shelfLife = hasAlu ? '18 Bulan' : (hasMet ? '12 Bulan' : '6 – 9 Bulan');
+
+  return { layers, totalThick: Number(totalThick.toFixed(1)), totalGsm, glueCount, glueGsm, wvtr, o2tr, bondMin, sealMin, shelfLife, hasAlu, hasMet };
+}
+
+function parseWidthLengthPair(str) {
+  const s = String(str || '').trim();
+  const nums = s.match(/\d+(?:[.,]\d+)?/g) || [];
+  const w = nums[0] ? parseFloat(nums[0].replace(',', '.')) : 0;
+  const l = nums[1] ? parseFloat(nums[1].replace(',', '.')) : 0;
+  return { width: w, length: l, raw: s };
+}
+
+function openTdsGeneratorModal() {
+  const today = new Date().toISOString().slice(0, 10);
+  const ym = today.replace(/-/g, '').slice(2, 6);
+  const autoCode = `PNI-TDS-${ym}-${String((state.tdsList || []).length + 1).padStart(3, '0')}`;
+  openModal('⚡ Generator TDS Otomatis', `
+    <form id="tds-gen-form" class="space-y-3 text-xs">
+      <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
+        Isi data produk di bawah — sistem otomatis menghitung <strong>Ketebalan Total (µm)</strong>, <strong>Gramatur (GSM)</strong>, <strong>WVTR/O2TR</strong>, <strong>Standar Bonding &amp; Sealing</strong>, serta menyusun <strong>10 parameter COA</strong> siap cetak.
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Customer <span class="text-rose-500">*</span></label>
+          <input id="tg-customer" name="customer" required placeholder="cth: PT Mayora Indah Tbk" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Artikel / Produk <span class="text-rose-500">*</span></label>
+          <input id="tg-article" name="article" required placeholder="cth: Kopi Torabika Duo" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Varian</label>
+          <input id="tg-variant" name="variant" placeholder="cth: Original 25g / Choco" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block font-semibold text-slate-700 mb-1">Struktur Lapisan <span class="text-rose-500">*</span></label>
+          <input id="tg-structure" name="structure" required list="dl-tg-structures" value="PET 12 / VMPET 12 / LLDPE 60" placeholder="cth: PET 12 / VMPET 12 / LLDPE 60" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-tech" />
+          <datalist id="dl-tg-structures">
+            <option value="PET 12 / VMPET 12 / LLDPE 60"></option>
+            <option value="PET 12 / ALU 7 / LLDPE 75"></option>
+            <option value="BOPP 20 / VMCPP 25"></option>
+            <option value="OPP 20 / CPP 25"></option>
+            <option value="PET 12 / LLDPE 60"></option>
+            <option value="NY 15 / LLDPE 100"></option>
+            <option value="MOPP 20 / VMPET 12 / LLDPE 65"></option>
+          </datalist>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Lebar × Panjang (mm)</label>
+          <input id="tg-size" name="sizePair" placeholder="cth: 400 x 1500 atau 160 x 240" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-tech" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Pitch (mm)</label>
+          <input id="tg-pitch" name="pitch" type="text" inputmode="decimal" placeholder="cth: 210" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-tech" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Eye Mark</label>
+          <input id="tg-eyemark" name="eyemark" placeholder="cth: 5 × 12 mm Hitam" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Arah Unwind</label>
+          <select id="tg-unwind" name="unwind" onchange="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold">
+            <option value="#1 Top First (Printed Out)">#1 Top First (Printed Out)</option>
+            <option value="#2 Bottom First (Printed Out)">#2 Bottom First (Printed Out)</option>
+            <option value="#3 Right First (Printed Out)">#3 Right First (Printed Out)</option>
+            <option value="#4 Left First (Printed Out)">#4 Left First (Printed Out)</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block font-semibold text-slate-700 mb-1">BPOM / Catatan (Opsional)</label>
+          <input id="tg-bpom" name="bpom" placeholder="cth: MD 123456789 / Food contact OK / Khusus ekspor" oninput="updateTdsGenPreview()" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Kode TDS (Otomatis)</label>
+          <input id="tg-code" name="code" value="${escapeHtml(autoCode)}" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-slate-50 font-mono-tech font-bold" />
+        </div>
+      </div>
+
+      <div id="tg-live-preview" class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2"></div>
+    </form>
+  `, `
+    <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
+    <button type="button" onclick="saveGeneratedTds()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5">
+      <i data-lucide="sparkles" class="w-3.5 h-3.5"></i><span>Generate &amp; Simpan TDS</span>
+    </button>
+  `);
+  updateTdsGenPreview();
+}
+
+function updateTdsGenPreview() {
+  const el = document.getElementById('tg-live-preview');
+  if (!el) return;
+  const struct = document.getElementById('tg-structure')?.value || '';
+  const sizeStr = document.getElementById('tg-size')?.value || '';
+  const pitchStr = document.getElementById('tg-pitch')?.value || '';
+  const sp = parseStructureSpecs(struct);
+  const sz = parseWidthLengthPair(sizeStr);
+  const prodName = [document.getElementById('tg-article')?.value, document.getElementById('tg-variant')?.value].filter(Boolean).join(' — ') || '(Nama Produk)';
+
+  el.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="font-bold text-slate-800 text-xs">Preview Kalkulasi Otomatis: ${escapeHtml(prodName)}</div>
+      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${sp.hasAlu ? 'bg-violet-100 text-violet-800' : (sp.hasMet ? 'bg-sky-100 text-sky-800' : 'bg-slate-200 text-slate-700')}">
+        ${sp.hasAlu ? 'High Barrier (ALU)' : (sp.hasMet ? 'Medium-High Barrier (Metalis)' : 'Standard Barrier')}
+      </span>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Ketebalan Total</span><strong class="font-mono-tech text-slate-900">${sp.totalThick} µm</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Total Gramatur</span><strong class="font-mono-tech text-slate-900">${sp.totalGsm} g/m²</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">WVTR / O2TR</span><strong class="text-slate-900">${escapeHtml(sp.wvtr)}</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Umur Simpan</span><strong class="text-slate-900">${escapeHtml(sp.shelfLife)}</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Std Bond Strength</span><strong class="font-mono-tech text-emerald-700">≥ ${sp.bondMin} gf/15mm</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Std Seal Strength</span><strong class="font-mono-tech text-emerald-700">≥ ${sp.sealMin} gf/15mm</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Lebar Roll</span><strong class="font-mono-tech text-slate-900">${sz.width ? `${sz.width} ± 2 mm` : 'Sesuai Spec'}</strong></div>
+      <div class="bg-white border border-slate-200 rounded-lg p-2"><span class="text-slate-400 block">Pitch</span><strong class="font-mono-tech text-slate-900">${pitchStr ? `${pitchStr} ± 1 mm` : 'Sesuai Spec'}</strong></div>
+    </div>
+    <div class="text-[10.5px] text-slate-500">
+      Rincian lapisan: ${sp.layers.map(l => `<strong>${escapeHtml(l.material)} ${l.thickness}µm</strong> (${l.gsm} gsm)`).join(' + ')}${sp.glueCount ? ` + Lem ${sp.glueCount}× (${sp.glueGsm} gsm)` : ''}
+    </div>
+  `;
+}
+
+function saveGeneratedTds() {
+  const form = document.getElementById('tds-gen-form');
+  if (!form || !form.reportValidity()) return;
+  const fd = new FormData(form);
+  const customer = String(fd.get('customer') || '').trim();
+  const article = String(fd.get('article') || '').trim();
+  const variant = String(fd.get('variant') || '').trim();
+  const structure = String(fd.get('structure') || '').trim();
+  const sizePair = String(fd.get('sizePair') || '').trim();
+  const pitchStr = String(fd.get('pitch') || '').trim();
+  const eyeMark = String(fd.get('eyemark') || '').trim();
+  const unwindDir = String(fd.get('unwind') || '#1 Top First (Printed Out)');
+  const bpomNote = String(fd.get('bpom') || '').trim();
+  const code = String(fd.get('code') || '').trim() || ('PNI-TDS-' + Math.floor(100 + Math.random() * 899));
+
+  const sp = parseStructureSpecs(structure);
+  const sz = parseWidthLengthPair(sizePair);
+  const pitchNum = parseFloat(pitchStr.replace(',', '.')) || 0;
+  const productName = variant ? `${article} — ${variant}` : article;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const params = [
+    { process: 'Printing', name: 'Delta E (CIELAB)', method: 'CIELAB', unit: 'ΔE', min: 0, max: 2.0, target: '< 2.0' },
+    { process: 'Printing / Slitting', name: 'Residual Solvent (EA)', method: 'GC Shimadzu', unit: 'mg/m²', min: 0, max: 5.0, target: '≤ 5.0' },
+    { process: 'Laminasi', name: 'Coating Weight Adhesive', method: 'Gravimetri', unit: 'g/m²', min: 1.8, max: 2.6, target: '2.2 ± 0.4' },
+    { process: 'Laminasi / Slitting / Bag Making', name: 'Bond Strength', method: 'ASTM F904', unit: 'gf/15mm', min: sp.bondMin, max: 9999, target: `≥ ${sp.bondMin}` },
+    { process: 'Laminasi / Slitting / Bag Making', name: 'Seal Strength', method: 'ASTM F904', unit: 'gf/15mm', min: sp.sealMin, max: 9999, target: `≥ ${sp.sealMin}` },
+    { process: 'Laminasi / Slitting', name: 'Thickness', method: 'Micrometer', unit: 'µm', min: Number((sp.totalThick * 0.92).toFixed(1)), max: Number((sp.totalThick * 1.08).toFixed(1)), target: `${sp.totalThick} ± 8%` },
+    { process: 'Slitting', name: 'Gramatur', method: 'Gravimetri', unit: 'g/m²', min: Number((sp.totalGsm * 0.92).toFixed(1)), max: Number((sp.totalGsm * 1.08).toFixed(1)), target: `${sp.totalGsm} ± 8%` },
+    { process: 'Slitting', name: 'COF', method: 'ASTM D1894', unit: 'µ', min: 0.15, max: 0.35, target: '0.15 – 0.35' },
+    { process: 'Printing / Laminasi / Slitting', name: 'Lebar Roll', method: 'Meteran Kalibrasi', unit: 'mm', min: sz.width ? sz.width - 2 : 0, max: sz.width ? sz.width + 2 : 9999, target: sz.width ? `${sz.width} ± 2` : 'Sesuai Spec' },
+    { process: 'Printing / Laminasi', name: 'Pitch', method: 'Meteran Kalibrasi', unit: 'mm', min: pitchNum ? pitchNum - 1 : 0, max: pitchNum ? pitchNum + 1 : 9999, target: pitchNum ? `${pitchNum} ± 1` : 'Sesuai Spec' }
+  ];
+
+  const obj = {
+    id: 'TDS-' + Date.now().toString().slice(-4),
+    code,
+    productName,
+    article,
+    variant,
+    customer,
+    structure,
+    thickness: sp.totalThick,
+    gsm: sp.totalGsm,
+    wvtr: sp.wvtr,
+    o2tr: sp.o2tr,
+    shelfLife: sp.shelfLife,
+    rollWidth: sz.width || 400,
+    rollLength: sz.length || 1500,
+    bagSize: sizePair || '',
+    pitch: pitchStr || '',
+    eyeMark: eyeMark || '',
+    bpomNote: bpomNote || '',
+    coreId: 76,
+    coreWall: 10,
+    unwindDir,
+    designRev: 'Rev.00',
+    revNote: bpomNote ? `Generated Otomatis • ${bpomNote}` : 'Generated Otomatis via Generator TDS',
+    designImage: '',
+    designRevHistory: [],
+    updatedAt: today,
+    params
+  };
+
+  if (!Array.isArray(state.tdsList)) state.tdsList = [];
+  state.tdsList.unshift(obj);
+  saveState();
+  toast(`TDS ${obj.code} (${obj.productName}) berhasil dibuat otomatis!`);
+  renderView();
+  if (typeof previewTDS === 'function') previewTDS(obj.id);
+}
+
+
+// ==================== AUTO MEMO SAMPLE (SPK OPERATOR), LABEL ROLL SLITTING & LABEL PENGIRIMAN ====================
+function buildSimpleSvgBarcode(codeText, width = 200, height = 34) {
+  const s = String(codeText || 'PNI-0000').toUpperCase();
+  let hash = 2166136261;
+  let bars = '';
+  let x = 2;
+  const maxX = width - 2;
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+    const pat = (hash & 0xFF);
+    for (let b = 0; b < 4 && x < maxX; b++) {
+      const w = ((pat >> (b * 2)) & 1) ? 2.6 : 1.4;
+      const gap = ((pat >> (b * 2 + 1)) & 1) ? 2.2 : 1.2;
+      bars += `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${height}" fill="#0f172a"/>`;
+      x += w + gap;
+    }
+  }
+  while (x < maxX - 6) {
+    bars += `<rect x="${x.toFixed(1)}" y="0" width="1.6" height="${height}" fill="#0f172a"/>`;
+    x += 4.2;
+  }
+  return `<svg viewBox="0 0 ${width} ${height}" style="width:100%;max-width:${width}px;height:${height}px;display:block;" xmlns="http://www.w3.org/2000/svg">${bars}</svg>`;
+}
+
+function buildMiniUnwindSvg(dirText) {
+  const label = String(dirText || 'Top Out').trim();
+  const isReverse = /in|bawah|foot|bottom/i.test(label);
+  return `
+    <svg viewBox="0 0 64 36" style="width:58px;height:32px;display:block;" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="18" cy="18" r="13" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+      <circle cx="18" cy="18" r="4.5" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.5"/>
+      ${isReverse
+        ? `<path d="M18 31 L56 31" stroke="#0f172a" stroke-width="2"/><polygon points="56,31 50,27 50,35" fill="#0f172a"/>`
+        : `<path d="M18 5 L56 5" stroke="#0f172a" stroke-width="2"/><polygon points="56,5 50,1 50,9" fill="#0f172a"/>`}
+      <text x="38" y="21" text-anchor="middle" font-size="8" font-weight="700" fill="#334155" font-family="sans-serif">${escapeHtml(label.slice(0,8))}</text>
+    </svg>`;
+}
+
+// ---------- 1. AUTO MEMO SAMPLE (FORMAT SPK OPERATOR — A4 RESMI) ----------
+function getSampleMemoData(reqId) {
+  if (!state.sampleMemos || typeof state.sampleMemos !== 'object') state.sampleMemos = {};
+  const r = (state.requestsList || []).find(x => x.id === reqId);
+  if (!r) return null;
+  const saved = state.sampleMemos[reqId];
+  const procs = Array.isArray(r.processes) && r.processes.length ? r.processes : ['Printing', 'Laminasi', 'Slitting', 'Bag Making'];
+  const today = new Date().toISOString().slice(0, 10);
+  const memoNo = `PNI-SMPL-${today.replace(/-/g,'').slice(2,6)}-${String(r.id || '01').replace(/\D/g,'').slice(-3).padStart(3,'0')}`;
+  const defaults = {
+    memoNo,
+    rev: '00',
+    date: today,
+    targetDate: r.targetDate || today,
+    qtyTarget: `${r.qty || 50} ${r.qtyUnit || 'pcs'}`,
+    sampleForm: r.sampleForm || 'Roll Stock',
+    unwindInfo: r.unwind || 'Top Out / Standar (sesuai TDS)',
+    specialNote: r.notes || 'Ikuti spesifikasi standar TDS & koordinasikan dengan tim R&D sebelum jalan mesin.',
+    instPrinting: procs.includes('Printing') ? 'Cetak sesuai artwork & standar warna (ΔE < 2.0), cek registrasi & pitch.' : '— Tidak melalui proses Printing —',
+    instLaminasi: procs.includes('Laminasi') ? 'Laminasi sesuai struktur bahan, cek gramatur/coating & pastikan curing cukup.' : '— Tidak melalui proses Laminasi —',
+    instSlitting: procs.includes('Slitting') ? `Potong sesuai ukuran ${r.dimensions || '-'}, core ID 3", arah gulungan standar, tempel Label Roll.` : '— Tidak melalui proses Slitting —',
+    instBagMaking: procs.includes('Bag Making') ? `Bentuk ${r.sampleForm || 'Bag'} dimensi ${r.dimensions || '-'}, pastikan seal rapi & tidak bocor.` : '— Tidak melalui proses Bag Making (Roll Stock) —',
+    qcNote: 'Wajib uji visual, dimensi, warna/ΔE, bonding & sealing sebelum sampel dikirim ke customer.'
+  };
+  return { req: r, ...defaults, ...(saved || {}) };
+}
+
+function buildSampleMemoA4Html(d) {
+  const r = d.req || {};
+  const bom = Array.isArray(r.bom) ? r.bom : [];
+  const procs = Array.isArray(r.processes) && r.processes.length ? r.processes : ['Printing', 'Laminasi', 'Slitting', 'Bag Making'];
+  const prio = String(r.priority || 'Normal');
+  const prioStyle = prio === 'Top Urgent'
+    ? 'background:#dc2626;color:#fff;'
+    : (prio === 'Urgent' ? 'background:#d97706;color:#fff;' : 'background:#e2e8f0;color:#1e293b;');
+  const cellLbl = 'border:1px solid #cbd5e1;padding:5px 8px;background:#f8fafc;font-weight:700;color:#475569;font-size:10px;white-space:nowrap;';
+  const cellVal = 'border:1px solid #cbd5e1;padding:5px 8px;color:#0f172a;font-size:10.5px;';
+
+  return `
+    <div class="paper-preview bg-white text-slate-900 rounded-lg" style="max-width:210mm;margin:0 auto;padding:12px 14px;border:1.5px solid #0f172a;font-family:Inter,system-ui,-apple-system,sans-serif;box-sizing:border-box;">
+      <!-- Kop Surat Resmi -->
+      <div style="border-bottom:2.5px solid #0f172a;padding-bottom:8px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="${PNI_LOGO_SRC}" alt="PNI" style="height:38px;width:auto;object-fit:contain;flex-shrink:0;"/>
+          <div>
+            <div style="font-size:15px;font-weight:900;letter-spacing:-0.02em;color:#0f172a;line-height:1.1;">PT PUTRA NAGA INDOTAMA</div>
+            <div style="font-size:9.5px;color:#475569;margin-top:2px;">Flexible Packaging Manufacturer — Purwakarta, Jawa Barat</div>
+            <div style="font-size:9px;color:#64748b;">Quality Assurance &amp; R&amp;D Department · Dokumen Internal Produksi Sample</div>
+          </div>
+        </div>
+        <div style="text-align:right;flex-shrink:0;">
+          <div style="display:inline-block;background:#0f172a;color:#fff;padding:4px 10px;border-radius:4px;font-size:10.5px;font-weight:800;letter-spacing:0.04em;">MEMO PERMINTAAN SAMPLE</div>
+          <div style="font-family:monospace;font-size:10px;font-weight:800;margin-top:4px;color:#0f172a;">${escapeHtml(d.memoNo)} · Rev. ${escapeHtml(d.rev || '00')}</div>
+          <div style="font-size:9.5px;color:#475569;margin-top:2px;">
+            Terbit: <strong>${escapeHtml(d.date)}</strong> &nbsp;|&nbsp;
+            <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:8.5px;font-weight:800;${prioStyle}">${escapeHtml(prio.toUpperCase())}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabel Identitas & Spesifikasi Sample -->
+      <div style="font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:#0f172a;margin-bottom:3px;">A. Identitas &amp; Spesifikasi Sample</div>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
+        <tr>
+          <td style="${cellLbl}width:17%;">No. SPK / Tiket</td>
+          <td style="${cellVal}width:33%;font-family:monospace;font-weight:800;color:#0369a1;">${escapeHtml(r.spkNo || r.id)}</td>
+          <td style="${cellLbl}width:17%;">Customer</td>
+          <td style="${cellVal}width:33%;font-weight:800;">${escapeHtml(r.customer || '-')}</td>
+        </tr>
+        <tr>
+          <td style="${cellLbl}">Produk / Artikel</td>
+          <td style="${cellVal}font-weight:700;">${escapeHtml(r.item || '-')}</td>
+          <td style="${cellLbl}">Target Selesai</td>
+          <td style="${cellVal}font-weight:800;color:#b45309;">${escapeHtml(d.targetDate || '-')}</td>
+        </tr>
+        <tr>
+          <td style="${cellLbl}">Struktur Material</td>
+          <td style="${cellVal}font-family:monospace;font-weight:700;">${escapeHtml(r.structure || '-')}</td>
+          <td style="${cellLbl}">Dimensi / Ukuran</td>
+          <td style="${cellVal}font-family:monospace;">${escapeHtml(r.dimensions || '-')}</td>
+        </tr>
+        <tr>
+          <td style="${cellLbl}">Bentuk Sample</td>
+          <td style="${cellVal}font-weight:700;">${escapeHtml(d.sampleForm || '-')}</td>
+          <td style="${cellLbl}">Qty Target</td>
+          <td style="${cellVal}font-family:monospace;font-weight:800;">${escapeHtml(d.qtyTarget || '-')}</td>
+        </tr>
+        <tr>
+          <td style="${cellLbl}">Unwind / Orientasi</td>
+          <td style="${cellVal}">${escapeHtml(d.unwindInfo || '-')}</td>
+          <td style="${cellLbl}">PIC / Pemohon</td>
+          <td style="${cellVal}">${escapeHtml(r.pic || 'Staff R&D')}</td>
+        </tr>
+      </table>
+
+      <!-- Alur & Instruksi Kerja Operator -->
+      <div style="font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:#0f172a;margin-bottom:3px;">B. Alur &amp; Instruksi Kerja Operator (${escapeHtml(procs.join(' → '))})</div>
+      <table style="width:100%;border-collapse:collapse;font-size:10px;margin-bottom:10px;">
+        <thead>
+          <tr style="background:#0f172a;color:#fff;text-align:left;">
+            <th style="border:1px solid #0f172a;padding:5px 7px;width:15%;">Proses</th>
+            <th style="border:1px solid #0f172a;padding:5px 7px;width:51%;">Instruksi Kerja Operator</th>
+            <th style="border:1px solid #0f172a;padding:5px 7px;width:12%;text-align:center;">Status</th>
+            <th style="border:1px solid #0f172a;padding:5px 7px;width:11%;text-align:center;">Tgl / Shift</th>
+            <th style="border:1px solid #0f172a;padding:5px 7px;width:11%;text-align:center;">Paraf Op.</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${[
+            ['1. Printing', d.instPrinting, procs.includes('Printing')],
+            ['2. Laminasi', d.instLaminasi, procs.includes('Laminasi')],
+            ['3. Slitting', d.instSlitting, procs.includes('Slitting')],
+            ['4. Bag Making', d.instBagMaking, procs.includes('Bag Making')]
+          ].map(([name, inst, active]) => `
+            <tr style="${active ? '' : 'background:#f8fafc;color:#94a3b8;'}">
+              <td style="border:1px solid #cbd5e1;padding:7px 7px;font-weight:800;vertical-align:top;">${name}</td>
+              <td style="border:1px solid #cbd5e1;padding:7px 7px;line-height:1.35;vertical-align:top;">${escapeHtml(inst)}</td>
+              <td style="border:1px solid #cbd5e1;padding:7px 5px;text-align:center;vertical-align:middle;">
+                ${active
+                  ? '<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-size:9px;font-weight:800;">☐ PROSES</span>'
+                  : '<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#f1f5f9;color:#94a3b8;font-size:9px;font-weight:700;">SKIP</span>'}
+              </td>
+              <td style="border:1px solid #cbd5e1;padding:7px 5px;height:30px;"></td>
+              <td style="border:1px solid #cbd5e1;padding:7px 5px;height:30px;"></td>
+            </tr>`).join('')}
+        </tbody>
+      </table>
+
+      <!-- Kebutuhan Material (BOM) -->
+      ${bom.length ? `
+      <div style="margin-bottom:10px;">
+        <div style="font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:#0f172a;margin-bottom:3px;">C. Kebutuhan Material (BOM)</div>
+        <table style="width:100%;border-collapse:collapse;font-size:9.8px;">
+          <thead>
+            <tr style="background:#f1f5f9;text-align:left;color:#334155;">
+              <th style="border:1px solid #cbd5e1;padding:4px 6px;width:5%;text-align:center;">No</th>
+              <th style="border:1px solid #cbd5e1;padding:4px 7px;">Material</th>
+              <th style="border:1px solid #cbd5e1;padding:4px 7px;">Spesifikasi</th>
+              <th style="border:1px solid #cbd5e1;padding:4px 7px;">Supplier</th>
+              <th style="border:1px solid #cbd5e1;padding:4px 7px;text-align:right;width:16%;">Qty Est.</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${bom.map((b, idx) => `
+              <tr>
+                <td style="border:1px solid #cbd5e1;padding:4px 6px;text-align:center;color:#64748b;">${idx + 1}</td>
+                <td style="border:1px solid #cbd5e1;padding:4px 7px;font-weight:700;">${escapeHtml(b.material)}</td>
+                <td style="border:1px solid #cbd5e1;padding:4px 7px;">${escapeHtml(b.spec || '-')}</td>
+                <td style="border:1px solid #cbd5e1;padding:4px 7px;">${escapeHtml(b.supplier || '-')}</td>
+                <td style="border:1px solid #cbd5e1;padding:4px 7px;text-align:right;font-family:monospace;">${escapeHtml(b.qty || '')} ${escapeHtml(b.unit || '')}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>` : ''}
+
+      <!-- Catatan & Verifikasi QC -->
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:10px;margin-bottom:12px;">
+        <div style="border:1px solid #fcd34d;background:#fffbeb;padding:7px 9px;border-radius:5px;">
+          <div style="font-weight:800;color:#92400e;font-size:9.5px;text-transform:uppercase;margin-bottom:3px;">Catatan Khusus / Instruksi Tambahan</div>
+          <div style="color:#451a03;line-height:1.35;">${escapeHtml(d.specialNote || r.notes || '-')}</div>
+        </div>
+        <div style="border:1px solid #cbd5e1;background:#f8fafc;padding:7px 9px;border-radius:5px;">
+          <div style="font-weight:800;color:#0f172a;font-size:9.5px;text-transform:uppercase;margin-bottom:3px;">Checklist Verifikasi QC Sebelum Kirim</div>
+          <div style="color:#334155;line-height:1.35;">${escapeHtml(d.qcNote)}</div>
+          <div style="margin-top:5px;font-size:9.5px;font-weight:700;color:#0f172a;">☐ Visual &nbsp; ☐ Warna/ΔE &nbsp; ☐ Bonding &nbsp; ☐ Sealing &nbsp; ☐ Dimensi &nbsp; ☐ Label</div>
+        </div>
+      </div>
+
+      <!-- Blok Tanda Tangan Resmi -->
+      <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:center;">
+        <tr>
+          <th style="border:1px solid #cbd5e1;background:#f8fafc;padding:4px 8px;width:33.3%;color:#475569;font-weight:700;">Dibuat oleh (R&amp;D / Pemohon)</th>
+          <th style="border:1px solid #cbd5e1;background:#f8fafc;padding:4px 8px;width:33.3%;color:#475569;font-weight:700;">Diterima (PPIC / Produksi)</th>
+          <th style="border:1px solid #cbd5e1;background:#f8fafc;padding:4px 8px;width:33.3%;color:#475569;font-weight:700;">Diverifikasi (QC Inspector)</th>
+        </tr>
+        <tr>
+          <td style="border:1px solid #cbd5e1;height:52px;vertical-align:bottom;padding:4px 8px;font-weight:700;">${escapeHtml(r.pic || 'Staff R&D')}</td>
+          <td style="border:1px solid #cbd5e1;height:52px;vertical-align:bottom;padding:4px 8px;font-weight:700;">Leader / Operator</td>
+          <td style="border:1px solid #cbd5e1;height:52px;vertical-align:bottom;padding:4px 8px;font-weight:700;">QC Team</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:3px 8px;font-size:9px;color:#64748b;text-align:left;">Tgl:</td>
+          <td style="border:1px solid #cbd5e1;padding:3px 8px;font-size:9px;color:#64748b;text-align:left;">Tgl:</td>
+          <td style="border:1px solid #cbd5e1;padding:3px 8px;font-size:9px;color:#64748b;text-align:left;">Tgl:</td>
+        </tr>
+      </table>
+
+      <div style="margin-top:6px;display:flex;justify-content:space-between;font-size:8.5px;color:#64748b;">
+        <span>PNI-QMS · Form Memo Permintaan &amp; Produksi Sample</span>
+        <span>Harap kembalikan lembar ini bersama sampel jadi ke tim R&amp;D / QC</span>
+      </div>
+    </div>`;
+}
+
+function collectSampleMemoDraft(reqId) {
+  const base = getSampleMemoData(reqId);
+  if (!base) return null;
+  return {
+    memoNo: document.getElementById('sm-no')?.value || base.memoNo,
+    rev: document.getElementById('sm-rev')?.value || base.rev || '00',
+    date: document.getElementById('sm-date')?.value || base.date,
+    targetDate: document.getElementById('sm-target')?.value || base.targetDate,
+    qtyTarget: document.getElementById('sm-qty')?.value || base.qtyTarget,
+    sampleForm: document.getElementById('sm-form')?.value || base.sampleForm,
+    unwindInfo: document.getElementById('sm-unwind')?.value || '',
+    specialNote: document.getElementById('sm-special')?.value || '',
+    instPrinting: document.getElementById('sm-print')?.value || '',
+    instLaminasi: document.getElementById('sm-lami')?.value || '',
+    instSlitting: document.getElementById('sm-slit')?.value || '',
+    instBagMaking: document.getElementById('sm-bag')?.value || '',
+    qcNote: document.getElementById('sm-qc')?.value || ''
+  };
+}
+
+function refreshSampleMemoLivePreview(reqId) {
+  const base = getSampleMemoData(reqId);
+  const updated = collectSampleMemoDraft(reqId);
+  if (!base || !updated) return;
+  const box = document.getElementById('sm-preview-box');
+  if (box) box.innerHTML = buildSampleMemoA4Html({ req: base.req, ...updated });
+}
+
+function openSampleMemoModal(reqId) {
+  const d = getSampleMemoData(reqId);
+  if (!d) return toast('Data permintaan sample tidak ditemukan', 'error');
+  window.__activeSampleMemoId = reqId;
+  const live = `oninput="refreshSampleMemoLivePreview('${escapeHtml(reqId)}')" onchange="refreshSampleMemoLivePreview('${escapeHtml(reqId)}')"`;
+  const formOpts = ['Roll Stock', 'Center Seal', 'Center Seal Gusset', 'Standing Pouch', 'Standing Pouch Zipper', '3-Side Seal', 'Sachet']
+    .map(x => `<option value="${x}" ${d.sampleForm === x ? 'selected' : ''}>${x}</option>`).join('');
+
+  openModal(`Memo Permintaan Sample — ${d.req.spkNo || d.req.id}`, `
+    <div class="space-y-3 text-xs">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+        <div><label class="block font-semibold text-amber-900 mb-0.5">No. Memo Sample</label><input id="sm-no" value="${escapeHtml(d.memoNo)}" ${live} class="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg bg-white font-mono-tech font-bold"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Revisi</label><input id="sm-rev" value="${escapeHtml(d.rev || '00')}" ${live} class="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg bg-white font-mono-tech"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Tgl Terbit</label><input id="sm-date" type="date" value="${escapeHtml(d.date)}" ${live} class="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg bg-white"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Target Selesai</label><input id="sm-target" type="date" value="${escapeHtml(d.targetDate)}" ${live} class="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg bg-white"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Bentuk Sample</label><select id="sm-form" ${live} class="w-full px-2 py-1.5 border border-amber-300 rounded-lg bg-white font-semibold">${formOpts}</select></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Qty Target</label><input id="sm-qty" value="${escapeHtml(d.qtyTarget)}" ${live} class="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg bg-white font-bold"/></div>
+        <div class="col-span-2"><label class="block font-semibold text-amber-900 mb-0.5">Unwind / Orientasi</label><input id="sm-unwind" value="${escapeHtml(d.unwindInfo || '')}" ${live} placeholder="Top Out / Keluar Ekor / Eye Mark Kanan" class="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg bg-white"/></div>
+        <div class="col-span-2 sm:col-span-4 grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          <div><label class="block font-semibold text-slate-700 mb-0.5">Instruksi Printing</label><textarea id="sm-print" rows="2" ${live} class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">${escapeHtml(d.instPrinting)}</textarea></div>
+          <div><label class="block font-semibold text-slate-700 mb-0.5">Instruksi Laminasi</label><textarea id="sm-lami" rows="2" ${live} class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">${escapeHtml(d.instLaminasi)}</textarea></div>
+          <div><label class="block font-semibold text-slate-700 mb-0.5">Instruksi Slitting</label><textarea id="sm-slit" rows="2" ${live} class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">${escapeHtml(d.instSlitting)}</textarea></div>
+          <div><label class="block font-semibold text-slate-700 mb-0.5">Instruksi Bag Making</label><textarea id="sm-bag" rows="2" ${live} class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">${escapeHtml(d.instBagMaking)}</textarea></div>
+        </div>
+        <div class="col-span-2 sm:col-span-2"><label class="block font-semibold text-slate-700 mb-0.5">Catatan Khusus / Tambahan</label><input id="sm-special" value="${escapeHtml(d.specialNote || '')}" ${live} class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"/></div>
+        <div class="col-span-2 sm:col-span-2"><label class="block font-semibold text-slate-700 mb-0.5">Catatan Verifikasi QC</label><input id="sm-qc" value="${escapeHtml(d.qcNote)}" ${live} class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"/></div>
+      </div>
+      <div class="border border-slate-200 rounded-xl p-2.5 bg-slate-100 overflow-auto max-h-[54vh]" id="sm-preview-box">${buildSampleMemoA4Html(d)}</div>
+    </div>
+  `, `
+    <button type="button" onclick="closeModal()" class="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
+    <button type="button" onclick="saveAndRefreshSampleMemo('${escapeHtml(reqId)}', false)" class="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Simpan Memo</button>
+    <button type="button" onclick="saveAndRefreshSampleMemo('${escapeHtml(reqId)}', true)" class="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="printer" class="w-3.5 h-3.5"></i><span>Cetak / PDF A4</span></button>
+  `);
+}
+
+function saveAndRefreshSampleMemo(reqId, doPrint = false) {
+  const base = getSampleMemoData(reqId);
+  const updated = collectSampleMemoDraft(reqId);
+  if (!base || !updated) return;
+  if (!state.sampleMemos || typeof state.sampleMemos !== 'object') state.sampleMemos = {};
+  state.sampleMemos[reqId] = updated;
+  saveState();
+  const full = { req: base.req, ...updated };
+  const box = document.getElementById('sm-preview-box');
+  if (box) box.innerHTML = buildSampleMemoA4Html(full);
+  if (doPrint) {
+    let st = document.getElementById('dwg-print-page-style');
+    if (!st) { st = document.createElement('style'); st.id = 'dwg-print-page-style'; document.head.appendChild(st); }
+    st.textContent = '@media print { @page { size: A4 portrait; margin: 8mm; } }';
+    printHtml(buildSampleMemoA4Html(full), true);
+  } else {
+    toast('Memo Permintaan Sample tersimpan');
+  }
+}
+
+// ---------- 2. LABEL TIAP ROLL — HASIL SLITTING (ROLL STOCK) ----------
+function openSlittingRollLabelsModal(sheet) {
+  const sh = sheet || window.__procCsDraft;
+  if (!sh) return;
+  const rolls = Array.isArray(sh.rolls) && sh.rolls.length ? sh.rolls : [{ rollNo: 'R-01', shift: '1', qcName: '', weightRoll: '', panjang: '', checks: {} }];
+  const tds = (sh.tdsId && typeof getTdsById === 'function') ? getTdsById(sh.tdsId) : null;
+  window.__slitLabelCtx = {
+    spk: sh.spk || 'SPK-001',
+    customer: sh.customer || (tds && tds.customer) || '-',
+    product: (tds && tds.productName) || sh.productName || sh.structure || 'Roll Stock',
+    structure: sh.structure || (tds && tds.structure) || '-',
+    width: sh.std1 || sh.sizeMaterial || (tds && tds.rollWidth) || '-',
+    coreId: '3 Inch (76 mm)',
+    unwindDir: sh.extra2 || 'Top Out',
+    date: sh.date || new Date().toISOString().slice(0, 10),
+    rolls: rolls.map((r, i) => ({
+      selected: true,
+      rollNo: r.rollNo || ('R-' + String(i + 1).padStart(2, '0')),
+      length: r.panjang || r.length || '-',
+      weight: r.weightRoll || r.weight || '-',
+      shift: r.shift || '-',
+      qc: r.qcName || r.qc || sh.supervisor || '-',
+      status: (r.checks && Object.values(r.checks).includes('NG')) ? 'HOLD' : 'PASS'
+    }))
+  };
+  renderSlittingRollLabelsModal();
+}
+
+function buildRollLabelsHtml(ctx) {
+  const sel = (ctx.rolls || []).filter(r => r.selected);
+  if (!sel.length) return '<div style="padding:20px;text-align:center;color:#64748b;">Pilih minimal 1 roll untuk dicetak.</div>';
+  return `
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:6px;background:#fff;">
+      ${sel.map(r => `
+        <div style="border:2px dashed #64748b;border-radius:8px;padding:10px;background:#fff;color:#0f172a;font-size:10px;break-inside:avoid;page-break-inside:avoid;display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:4px;">
+            <div style="display:flex;align-items:center;gap:5px;">
+              <img src="${PNI_LOGO_SRC}" alt="PNI" style="height:20px;width:auto;"/>
+              <strong style="font-size:10px;letter-spacing:-0.01em;">PT PUTRA NAGA INDOTAMA</strong>
+            </div>
+            <span style="padding:2px 6px;border-radius:4px;font-size:8.5px;font-weight:900;background:${r.status==='PASS'?'#059669':'#dc2626'};color:#fff;">ROLL STOCK · ${r.status}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px;">
+            <div>
+              <div style="font-size:8.5px;color:#64748b;font-weight:700;text-transform:uppercase;">No. Roll</div>
+              <div style="font-size:20px;font-weight:900;font-family:monospace;line-height:1;color:#0f172a;">${escapeHtml(r.rollNo)}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:8.5px;color:#64748b;font-weight:700;text-transform:uppercase;">No. SPK / Lot</div>
+              <div style="font-size:11.5px;font-weight:800;font-family:monospace;color:#0369a1;">${escapeHtml(ctx.spk)}</div>
+            </div>
+          </div>
+          <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;padding:5px 7px;display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;">
+            <div style="grid-column:span 2;"><span style="color:#64748b;">Customer:</span> <strong>${escapeHtml(ctx.customer)}</strong></div>
+            <div style="grid-column:span 2;"><span style="color:#64748b;">Artikel:</span> <strong>${escapeHtml(ctx.product)}</strong></div>
+            <div style="grid-column:span 2;"><span style="color:#64748b;">Struktur:</span> <strong style="font-family:monospace;">${escapeHtml(ctx.structure)}</strong></div>
+            <div><span style="color:#64748b;">Lebar:</span> <strong>${escapeHtml(ctx.width)}</strong></div>
+            <div><span style="color:#64748b;">Core ID:</span> <strong>${escapeHtml(ctx.coreId)}</strong></div>
+            <div><span style="color:#64748b;">Panjang:</span> <strong style="font-family:monospace;">${escapeHtml(r.length)}</strong></div>
+            <div><span style="color:#64748b;">Berat:</span> <strong style="font-family:monospace;">${escapeHtml(r.weight)}</strong></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #e2e8f0;padding-top:4px;">
+            <div style="flex:1;">
+              ${buildSimpleSvgBarcode(`${ctx.spk}-${r.rollNo}`, 150, 26)}
+              <div style="font-size:8px;color:#475569;margin-top:2px;">Tgl: ${escapeHtml(ctx.date)} · Shift ${escapeHtml(r.shift)} · QC: ${escapeHtml(r.qc)}</div>
+            </div>
+            <div style="text-align:center;border:1px solid #cbd5e1;border-radius:4px;padding:2px 4px;background:#fff;">
+              ${buildMiniUnwindSvg(ctx.unwindDir)}
+              <div style="font-size:7.5px;font-weight:700;color:#475569;">ARAH GULUNG</div>
+            </div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function renderSlittingRollLabelsModal() {
+  const ctx = window.__slitLabelCtx;
+  if (!ctx) return;
+  openModal(`Label Roll Stock (Slitting) — ${ctx.spk}`, `
+    <div class="space-y-3 text-xs">
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Customer</label><input value="${escapeHtml(ctx.customer)}" oninput="__slitLabelCtx.customer=this.value; refreshSlitLabelPreview();" class="w-full px-2 py-1 border rounded bg-white"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Artikel / Produk</label><input value="${escapeHtml(ctx.product)}" oninput="__slitLabelCtx.product=this.value; refreshSlitLabelPreview();" class="w-full px-2 py-1 border rounded bg-white"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Struktur</label><input value="${escapeHtml(ctx.structure)}" oninput="__slitLabelCtx.structure=this.value; refreshSlitLabelPreview();" class="w-full px-2 py-1 border rounded bg-white font-mono-tech"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Lebar Roll</label><input value="${escapeHtml(ctx.width)}" oninput="__slitLabelCtx.width=this.value; refreshSlitLabelPreview();" class="w-full px-2 py-1 border rounded bg-white"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Core ID</label><input value="${escapeHtml(ctx.coreId)}" oninput="__slitLabelCtx.coreId=this.value; refreshSlitLabelPreview();" class="w-full px-2 py-1 border rounded bg-white"/></div>
+        <div><label class="block font-semibold text-amber-900 mb-0.5">Arah Gulungan</label>
+          <select onchange="__slitLabelCtx.unwindDir=this.value; refreshSlitLabelPreview();" class="w-full px-2 py-1 border rounded bg-white font-semibold">
+            ${['Top Out','Bottom Out','Top In','Bottom In','Head First','Foot First'].map(o => `<option ${ctx.unwindDir===o?'selected':''}>${o}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 px-1">
+        <span class="font-bold text-slate-700 mr-1">Pilih Roll:</span>
+        ${ctx.rolls.map((r, i) => `
+          <label class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer ${r.selected ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-300'}">
+            <input type="checkbox" ${r.selected?'checked':''} onchange="__slitLabelCtx.rolls[${i}].selected=this.checked; renderSlittingRollLabelsModal();" class="hidden"/>
+            ${escapeHtml(r.rollNo)}
+          </label>`).join('')}
+      </div>
+      <div id="slit-label-preview" class="border border-slate-200 rounded-xl p-2 bg-slate-100 overflow-auto max-h-[52vh]">${buildRollLabelsHtml(ctx)}</div>
+    </div>
+  `, `
+    <button type="button" onclick="closeModal()" class="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
+    <button type="button" onclick="printSlittingRollLabels()" class="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="printer" class="w-3.5 h-3.5"></i><span>Cetak / PDF Label Roll</span></button>
+  `);
+}
+
+function refreshSlitLabelPreview() {
+  const el = document.getElementById('slit-label-preview');
+  if (el && window.__slitLabelCtx) el.innerHTML = buildRollLabelsHtml(window.__slitLabelCtx);
+}
+
+function printSlittingRollLabels() {
+  if (!window.__slitLabelCtx) return;
+  let st = document.getElementById('dwg-print-page-style');
+  if (!st) { st = document.createElement('style'); st.id = 'dwg-print-page-style'; document.head.appendChild(st); }
+  st.textContent = '@media print { @page { size: A4 portrait; margin: 8mm; } }';
+  printHtml(buildRollLabelsHtml(window.__slitLabelCtx), true);
+}
+
+// ---------- 3. LABEL PENGIRIMAN (SHIPPING LABEL) ----------
+function openShippingLabelFromSlitting(sheet) {
+  const sh = sheet || window.__procCsDraft || {};
+  const tds = (sh.tdsId && typeof getTdsById === 'function') ? getTdsById(sh.tdsId) : null;
+  const rolls = Array.isArray(sh.rolls) ? sh.rolls : [];
+  openShippingLabelModal({
+    docNo: sh.spk || 'SJ-2027-001',
+    customer: sh.customer || (tds && tds.customer) || '',
+    product: (tds && tds.productName) || sh.structure || '',
+    structure: sh.structure || (tds && tds.structure) || '',
+    qtyLabel: `${rolls.length || 1} Roll`,
+    weightLabel: '',
+    date: sh.date || new Date().toISOString().slice(0, 10)
+  });
+}
+
+function openShippingLabelFromRequest(reqId) {
+  const r = (state.requestsList || []).find(x => x.id === reqId);
+  if (!r) return;
+  openShippingLabelModal({
+    docNo: r.spkNo || r.id,
+    customer: r.customer || '',
+    product: r.item || '',
+    structure: r.structure || '',
+    qtyLabel: `${r.qty || 1} ${r.qtyUnit || 'pcs'} (${r.sampleForm || 'Sample'})`,
+    pic: r.requester || '',
+    date: new Date().toISOString().slice(0, 10)
+  });
+}
+
+function buildShippingLabelHtml(d) {
+  return `
+    <div style="max-width:440px;margin:0 auto;border:3px solid #0f172a;border-radius:10px;padding:14px;background:#fff;color:#0f172a;font-family:sans-serif;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2.5px solid #0f172a;padding-bottom:8px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <img src="${PNI_LOGO_SRC}" alt="PNI" style="height:28px;width:auto;"/>
+          <div>
+            <div style="font-size:12px;font-weight:900;">PT PUTRA NAGA INDOTAMA</div>
+            <div style="font-size:9px;color:#475569;">Purwakarta, Jawa Barat</div>
+          </div>
+        </div>
+        <div style="background:#0f172a;color:#fff;padding:4px 8px;border-radius:5px;font-size:10px;font-weight:900;letter-spacing:0.05em;">LABEL KIRIM</div>
+      </div>
+
+      <div style="border:2px solid #0f172a;border-radius:6px;padding:9px 11px;margin-bottom:8px;background:#f8fafc;">
+        <div style="font-size:9px;font-weight:800;color:#64748b;letter-spacing:0.08em;">KEPADA / PENERIMA:</div>
+        <div style="font-size:18px;font-weight:900;margin-top:2px;line-height:1.15;">${escapeHtml(d.customer || '—')}</div>
+        <div style="font-size:11px;color:#1e293b;margin-top:4px;white-space:pre-line;">${escapeHtml(d.address || 'Alamat tujuan belum diisi')}</div>
+        <div style="font-size:11px;font-weight:700;margin-top:5px;">UP / PIC: ${escapeHtml(d.pic || '-')} ${d.phone ? ` · Telp: ${escapeHtml(d.phone)}` : ''}</div>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;font-size:10.5px;margin-bottom:8px;">
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;background:#f1f5f9;font-weight:700;width:36%;">No. SPK / SJ / PO</td>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;font-family:monospace;font-weight:900;color:#0369a1;">${escapeHtml(d.docNo || '-')}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;background:#f1f5f9;font-weight:700;">Produk / Artikel</td>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;font-weight:700;">${escapeHtml(d.product || '-')}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;background:#f1f5f9;font-weight:700;">Struktur</td>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;font-family:monospace;">${escapeHtml(d.structure || '-')}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;background:#f1f5f9;font-weight:700;">Qty / Berat</td>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;font-weight:800;">${escapeHtml(d.qtyLabel || '-')} ${d.weightLabel ? ` · ${escapeHtml(d.weightLabel)}` : ''}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;background:#f1f5f9;font-weight:700;">Ekspedisi / Tgl</td>
+          <td style="border:1px solid #cbd5e1;padding:5px 7px;">${escapeHtml(d.courier || '-')} · ${escapeHtml(d.date || '-')}</td>
+        </tr>
+      </table>
+
+      <div style="border:1px dashed #64748b;border-radius:6px;padding:6px 8px;font-size:9.5px;background:#fffbeb;color:#78350f;margin-bottom:8px;">
+        <strong>⚠ Penanganan:</strong> ${escapeHtml(d.note || 'Simpan di tempat sejuk & kering. Jangan dibanting / terkena air. Lindungi ujung roll.')}
+      </div>
+
+      <div style="display:flex;justify-content:center;padding-top:4px;border-top:1px solid #cbd5e1;">
+        ${buildSimpleSvgBarcode(d.docNo || 'PNI-SHIP', 280, 38)}
+      </div>
+      <div style="text-align:center;font-family:monospace;font-size:9.5px;font-weight:700;margin-top:2px;">${escapeHtml(d.docNo || 'PNI-SHIP')}</div>
+    </div>`;
+}
+
+function openShippingLabelModal(prefill = {}) {
+  window.__shipCtx = {
+    docNo: prefill.docNo || 'SJ-2027-001',
+    customer: prefill.customer || '',
+    address: prefill.address || '',
+    pic: prefill.pic || '',
+    phone: prefill.phone || '',
+    product: prefill.product || '',
+    structure: prefill.structure || '',
+    qtyLabel: prefill.qtyLabel || '',
+    weightLabel: prefill.weightLabel || '',
+    courier: prefill.courier || 'Kurir Internal / Ekspedisi',
+    date: prefill.date || new Date().toISOString().slice(0, 10),
+    note: prefill.note || 'Simpan di tempat sejuk & kering. Jangan dibanting / terkena air. Lindungi ujung roll.'
+  };
+  const d = window.__shipCtx;
+  openModal(`Label Pengiriman — ${d.docNo}`, `
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+      <div class="lg:col-span-6 grid grid-cols-2 gap-2 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 content-start">
+        <div class="col-span-2"><label class="block font-semibold text-emerald-900 mb-0.5">Penerima / Customer</label><input value="${escapeHtml(d.customer)}" oninput="__shipCtx.customer=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white font-bold"/></div>
+        <div class="col-span-2"><label class="block font-semibold text-emerald-900 mb-0.5">Alamat Tujuan &amp; Kota</label><textarea rows="2" oninput="__shipCtx.address=this.value; refreshShipPreview();" placeholder="Jl. ... Kawasan Industri ..." class="w-full px-2.5 py-1.5 border rounded-lg bg-white">${escapeHtml(d.address)}</textarea></div>
+        <div><label class="block font-semibold text-slate-700 mb-0.5">UP / PIC</label><input value="${escapeHtml(d.pic)}" oninput="__shipCtx.pic=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div><label class="block font-semibold text-slate-700 mb-0.5">No. Telp / WA</label><input value="${escapeHtml(d.phone)}" oninput="__shipCtx.phone=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div><label class="block font-semibold text-slate-700 mb-0.5">No. SPK / SJ / PO</label><input value="${escapeHtml(d.docNo)}" oninput="__shipCtx.docNo=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white font-mono-tech font-bold"/></div>
+        <div><label class="block font-semibold text-slate-700 mb-0.5">Tanggal Kirim</label><input type="date" value="${escapeHtml(d.date)}" oninput="__shipCtx.date=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-0.5">Produk / Artikel</label><input value="${escapeHtml(d.product)}" oninput="__shipCtx.product=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div><label class="block font-semibold text-slate-700 mb-0.5">Total Roll / Qty</label><input value="${escapeHtml(d.qtyLabel)}" oninput="__shipCtx.qtyLabel=this.value; refreshShipPreview();" placeholder="cth: 12 Roll" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div><label class="block font-semibold text-slate-700 mb-0.5">Berat Total</label><input value="${escapeHtml(d.weightLabel)}" oninput="__shipCtx.weightLabel=this.value; refreshShipPreview();" placeholder="cth: 185 kg" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-0.5">Ekspedisi / Kendaraan</label><input value="${escapeHtml(d.courier)}" oninput="__shipCtx.courier=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+        <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-0.5">Catatan Penanganan</label><input value="${escapeHtml(d.note)}" oninput="__shipCtx.note=this.value; refreshShipPreview();" class="w-full px-2.5 py-1.5 border rounded-lg bg-white"/></div>
+      </div>
+      <div id="ship-label-preview" class="lg:col-span-6 border border-slate-200 rounded-xl p-3 bg-slate-100 overflow-auto max-h-[60vh]">${buildShippingLabelHtml(d)}</div>
+    </div>
+  `, `
+    <button type="button" onclick="closeModal()" class="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
+    <button type="button" onclick="printShippingLabel()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><i data-lucide="printer" class="w-3.5 h-3.5"></i><span>Cetak / PDF Label Kirim</span></button>
+  `);
+}
+
+function refreshShipPreview() {
+  const el = document.getElementById('ship-label-preview');
+  if (el && window.__shipCtx) el.innerHTML = buildShippingLabelHtml(window.__shipCtx);
+}
+
+function printShippingLabel() {
+  if (!window.__shipCtx) return;
+  let st = document.getElementById('dwg-print-page-style');
+  if (!st) { st = document.createElement('style'); st.id = 'dwg-print-page-style'; document.head.appendChild(st); }
+  st.textContent = '@media print { @page { size: A4 portrait; margin: 10mm; } }';
+  printHtml(buildShippingLabelHtml(window.__shipCtx), true);
 }
 
 </script>
