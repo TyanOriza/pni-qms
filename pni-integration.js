@@ -43,13 +43,21 @@
   var DEFAULT_LOCAL_PIN = 'Kimiko222';
   var LEGACY_LOCAL_PINS = ['1234', '1111', '2222', '3333', '4444'];
 
-  var ROLE_OPTIONS = [
-    { id: 'admin', label: 'Administrator & IT (Akses Penuh)' },
-    { id: 'rnd', label: 'Staff R&D (TDS, Warna, MSDS, CPAR)' },
-    { id: 'qc', label: 'QC Inspector (Inspeksi, COA, Hold)' },
-    { id: 'ppic', label: 'Return & Karantina (NCR, Opname)' },
-    { id: 'marketing', label: 'Tim R&D & Formulasi' },
-  ];
+  // Label semua role (termasuk admin) — hanya untuk tampilan read-only
+  var ROLE_LABELS = {
+    admin: 'Administrator & IT (Akses Penuh)',
+    rnd: 'Staff R&D (TDS, Warna, MSDS, CPAR)',
+    qc: 'QC Inspector (Inspeksi, COA, Hold)',
+    ppic: 'Return & Karantina (NCR, Opname)',
+    marketing: 'Tim R&D & Formulasi',
+  };
+  // Pilihan role saat Daftar Akun — TANPA Administrator & IT.
+  // Role admin hanya bisa diberikan lewat database (tabel public.profiles).
+  var ROLE_OPTIONS = ['rnd', 'qc', 'ppic', 'marketing'].map(function (id) {
+    return { id: id, label: ROLE_LABELS[id] };
+  });
+  var PROFILE_CACHE_KEY = 'pni_sb_profile_v1';
+  var DEFAULT_ROLE_ID = 'rnd';
 
   var __authSubTab = 'login'; // 'login' | 'signup' | 'forgot'
   var __authBusy = false;
@@ -214,10 +222,10 @@
     return rawMsg || 'Terjadi kesalahan saat menghubungi Supabase Auth.';
   }
 
-  async function sbAuthRequest(path, body, accessToken) {
+  async function sbAuthRequest(path, body, accessToken, method) {
     var sb = getSbBase();
     var res = await fetch(sb.url + '/auth/v1' + path, {
-      method: body ? 'POST' : 'GET',
+      method: method || (body ? 'POST' : 'GET'),
       headers: sbAuthHeaders(accessToken),
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -229,29 +237,369 @@
     return data;
   }
 
+  function getRedirectUrl() {
+    try {
+      return window.location.origin + window.location.pathname;
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  // Ambil access token yang masih valid; refresh otomatis bila sudah/hampir kedaluwarsa
+  async function getValidAccessToken() {
+    var session = getAuthSession();
+    if (!session || !session.access_token) return '';
+    var now = Math.floor(Date.now() / 1000);
+    if (session.expires_at && session.expires_at - 60 > now) return session.access_token;
+    if (!session.refresh_token) return '';
+    try {
+      var data = await sbAuthRequest('/token?grant_type=refresh_token', { refresh_token: session.refresh_token });
+      saveAuthSession(data);
+      return data.access_token || '';
+    } catch (_e) {
+      saveAuthSession(null);
+      removeKey(PROFILE_CACHE_KEY);
+      return '';
+    }
+  }
+
+  async function sbRest(path, options) {
+    var token = await getValidAccessToken();
+    if (!token) throw new Error('Sesi cloud habis. Silakan masuk lagi.');
+    var sb = getSbBase();
+    var headers = sbAuthHeaders(token);
+    var opts = options || {};
+    if (opts.prefer) headers.Prefer = opts.prefer;
+    var res = await fetch(sb.url + '/rest/v1' + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    var data = await res.json().catch(function () { return null; });
+    if (!res.ok) {
+      var msg = (data && (data.message || data.hint)) || ('HTTP ' + res.status);
+      if (/permission denied/i.test(msg)) msg = 'Kolom ini tidak boleh diubah (role hanya bisa diubah Administrator).';
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  function getCachedProfile() {
+    return readJson(PROFILE_CACHE_KEY);
+  }
+
+  async function fetchMyProfile() {
+    var session = getAuthSession();
+    var uid = session && session.user && session.user.id;
+    if (!uid) return null;
+    var rows = await sbRest('/profiles?id=eq.' + encodeURIComponent(uid) + '&select=*');
+    var profile = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (profile) writeJson(PROFILE_CACHE_KEY, profile);
+    return profile;
+  }
+
+  // Hanya kolom yang diizinkan DB (GRANT UPDATE) — role_id TIDAK termasuk
+  var EDITABLE_PROFILE_FIELDS = ['full_name', 'phone', 'job_title', 'avatar_url'];
+
+  async function saveMyProfile(fields) {
+    var session = getAuthSession();
+    var uid = session && session.user && session.user.id;
+    if (!uid) throw new Error('Belum masuk dengan akun cloud.');
+    var patch = {};
+    EDITABLE_PROFILE_FIELDS.forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(fields, k)) {
+        var v = String(fields[k] == null ? '' : fields[k]).trim();
+        patch[k] = v || null;
+      }
+    });
+    var rows = await sbRest('/profiles?id=eq.' + encodeURIComponent(uid), {
+      method: 'PATCH',
+      body: patch,
+      prefer: 'return=representation',
+    });
+    var profile = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (profile) writeJson(PROFILE_CACHE_KEY, profile);
+    return profile;
+  }
+
   function getActiveUserKey() {
     return typeof window.PNI_ACTIVE_USER_KEY === 'string'
       ? window.PNI_ACTIVE_USER_KEY
       : ACTIVE_USER_KEY_FALLBACK;
   }
 
-  function resolveRoleId(user) {
-    var meta = (user && user.user_metadata) || {};
-    var requested = String(meta.role_id || '').trim();
-    var valid = ROLE_OPTIONS.some(function (r) { return r.id === requested; });
-    return valid ? requested : 'admin';
+  // Role HANYA dibaca dari tabel profiles (diatur server). Tidak pernah default ke admin.
+  function resolveRoleId(_user, profile) {
+    var p = profile || getCachedProfile();
+    var rid = p && p.role_id ? String(p.role_id) : '';
+    return ROLE_LABELS[rid] ? rid : DEFAULT_ROLE_ID;
   }
 
-  function applyAuthenticatedUser(user) {
-    var roleId = resolveRoleId(user);
+  function getProfileDisplayName(profile, user) {
+    var p = profile || getCachedProfile() || {};
+    var u = user || (getAuthSession() || {}).user || {};
+    var meta = u.user_metadata || {};
+    return p.full_name || meta.full_name || meta.name || u.email || '';
+  }
+
+  async function applyAuthenticatedUser(user, opts) {
+    var silent = opts && opts.silent;
+    var profile = null;
+    try {
+      profile = await fetchMyProfile();
+    } catch (_e) {
+      profile = getCachedProfile();
+    }
+    var roleId = resolveRoleId(user, profile);
     try {
       localStorage.setItem(getActiveUserKey(), roleId);
     } catch (_e) {}
-    if (typeof window.hideLoginScreen === 'function') window.hideLoginScreen();
+    if (!silent) {
+      if (typeof window.hideLoginScreen === 'function') window.hideLoginScreen();
+      if (typeof window.navigate === 'function') window.navigate('dashboard');
+    }
     if (typeof window.applyRoleAccessToUI === 'function') window.applyRoleAccessToUI();
-    if (typeof window.navigate === 'function') window.navigate('dashboard');
-    var displayName = (user && user.user_metadata && user.user_metadata.full_name) || (user && user.email) || roleId;
-    notify('Selamat datang, ' + displayName, 'success');
+    if (!silent) notify('Selamat datang, ' + (getProfileDisplayName(profile, user) || roleId), 'success');
+  }
+
+  async function handleGoogleLogin() {
+    if (__authBusy) return false;
+    var sb = getSbBase();
+    __authBusy = true;
+    __authMsg = '';
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    try {
+      var settings = await sbAuthRequest('/settings');
+      if (!settings || !settings.external || !settings.external.google) {
+        throw new Error('Login Google belum diaktifkan oleh Administrator di Supabase (Auth → Providers → Google). Sementara pakai email dulu ya.');
+      }
+      window.location.href =
+        sb.url + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(getRedirectUrl());
+    } catch (e) {
+      __authBusy = false;
+      __authMsg = e.message;
+      __authMsgType = 'error';
+      if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    }
+    return false;
+  }
+
+  // Tangkap token dari redirect Supabase (Google OAuth, konfirmasi email, reset password)
+  var __pendingOAuth = null;
+  function captureAuthRedirect() {
+    try {
+      var hash = String(window.location.hash || '').replace(/^#/, '');
+      var query = String(window.location.search || '').replace(/^\?/, '');
+      var hp = new URLSearchParams(hash);
+      var qp = new URLSearchParams(query);
+      var err = hp.get('error_description') || qp.get('error_description');
+      var accessToken = hp.get('access_token');
+      if (!accessToken && !err) return;
+      __pendingOAuth = err
+        ? { error: err.replace(/\+/g, ' ') }
+        : {
+            access_token: accessToken,
+            refresh_token: hp.get('refresh_token') || '',
+            expires_in: parseInt(hp.get('expires_in') || '3600', 10),
+            expires_at: parseInt(hp.get('expires_at') || '0', 10) || undefined,
+            type: hp.get('type') || '',
+          };
+      if (window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, document.title, window.location.pathname);
+      }
+    } catch (_e) {}
+  }
+
+  async function finalizeAuthRedirect() {
+    var p = __pendingOAuth;
+    __pendingOAuth = null;
+    if (!p) return false;
+    if (p.error) {
+      __authMsg = p.error;
+      __authMsgType = 'error';
+      try { localStorage.setItem(AUTH_MODE_KEY, 'email'); } catch (_e) {}
+      if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+      return false;
+    }
+    try {
+      var user = await sbAuthRequest('/user', null, p.access_token);
+      saveAuthSession({
+        access_token: p.access_token,
+        refresh_token: p.refresh_token,
+        expires_in: p.expires_in,
+        expires_at: p.expires_at,
+        user: user,
+      });
+      await applyAuthenticatedUser(user);
+      if (p.type === 'recovery') openSetNewPasswordModal();
+      return true;
+    } catch (e) {
+      __authMsg = e.message;
+      __authMsgType = 'error';
+      if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+      return false;
+    }
+  }
+
+  // Saat halaman dibuka dengan sesi cloud tersimpan: refresh profil & role dari server
+  async function syncExistingCloudSession() {
+    var session = getAuthSession();
+    if (!session || !session.access_token) return;
+    var token = await getValidAccessToken();
+    if (!token) return;
+    var activeId = '';
+    try { activeId = localStorage.getItem(getActiveUserKey()) || ''; } catch (_e) {}
+    if (!activeId) return; // user sudah logout lokal
+    await applyAuthenticatedUser(session.user, { silent: true });
+  }
+
+  function hasCloudSession() {
+    var s = getAuthSession();
+    return !!(s && s.access_token && s.user);
+  }
+
+  function inputHtml(id, label, value, type, placeholder, extra) {
+    return (
+      '<div>' +
+        '<label for="' + id + '" class="block text-[11px] font-semibold text-slate-600 mb-1">' + esc(label) + '</label>' +
+        '<input id="' + id + '" type="' + (type || 'text') + '" value="' + esc(value || '') + '" placeholder="' + esc(placeholder || '') + '" ' + (extra || '') +
+        ' class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500" />' +
+      '</div>'
+    );
+  }
+
+  function passwordInputHtml(id, label, placeholder) {
+    return (
+      '<div>' +
+        '<label for="' + id + '" class="block text-[11px] font-semibold text-slate-600 mb-1">' + esc(label) + '</label>' +
+        '<div class="relative">' +
+          '<input id="' + id + '" type="password" minlength="6" autocomplete="new-password" placeholder="' + esc(placeholder || '') + '" class="w-full px-3.5 py-2 pr-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '<button type="button" onclick="window.PNI_INTEGRATION.togglePassword(\'' + id + '\', this)" aria-label="Lihat password" class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700">' +
+            '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>' +
+          '</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  async function openProfileModal() {
+    if (typeof window.openModal !== 'function') return;
+    var session = getAuthSession() || {};
+    var user = session.user || {};
+    var profile = getCachedProfile() || {};
+    try { profile = (await fetchMyProfile()) || profile; } catch (_e) {}
+    var provider = (user.app_metadata && user.app_metadata.provider) || 'email';
+    var roleId = resolveRoleId(user, profile);
+    var avatar = profile.avatar_url || (user.user_metadata && (user.user_metadata.avatar_url || user.user_metadata.picture)) || '';
+    var body =
+      '<form id="pni-profile-form" onsubmit="return window.PNI_INTEGRATION.submitProfileForm(event)" class="space-y-3 text-sm">' +
+        '<div class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">' +
+          (avatar
+            ? '<img src="' + esc(avatar) + '" alt="" class="w-12 h-12 rounded-2xl object-cover" referrerpolicy="no-referrer" />'
+            : '<div class="w-12 h-12 rounded-2xl bg-sky-600 text-white font-extrabold flex items-center justify-center">' + esc((getProfileDisplayName(profile, user) || '?').slice(0, 2).toUpperCase()) + '</div>') +
+          '<div class="min-w-0">' +
+            '<div class="font-bold text-slate-900 truncate">' + esc(getProfileDisplayName(profile, user)) + '</div>' +
+            '<div class="text-[11px] text-slate-500 truncate">Masuk via ' + esc(provider === 'google' ? 'Google' : 'Email') + '</div>' +
+          '</div>' +
+        '</div>' +
+        inputHtml('pni-prof-name', 'Nama Lengkap', profile.full_name || '', 'text', 'Nama lengkap kamu', 'required maxlength="120"') +
+        inputHtml('pni-prof-phone', 'No. HP / WhatsApp', profile.phone || '', 'tel', '08xxxxxxxxxx', 'maxlength="30"') +
+        inputHtml('pni-prof-job', 'Jabatan', profile.job_title || '', 'text', 'Contoh: Supervisor QC', 'maxlength="80"') +
+        inputHtml('pni-prof-avatar', 'URL Foto Profil (opsional)', profile.avatar_url || '', 'url', 'https://...', 'maxlength="500"') +
+        inputHtml('pni-prof-email', 'Email', user.email || profile.email || '', 'email', '', 'disabled') +
+        '<div>' +
+          inputHtml('pni-prof-role', 'Role / Bagian', ROLE_LABELS[roleId] || roleId, 'text', '', 'disabled') +
+          '<p class="mt-1 text-[10px] text-slate-400">🔒 Role hanya bisa diubah oleh Administrator.</p>' +
+        '</div>' +
+        (provider === 'email'
+          ? '<div class="pt-2 border-t border-slate-100">' + passwordInputHtml('pni-prof-newpass', 'Password Baru (kosongkan jika tidak diganti)', 'Minimal 6 karakter') + '</div>'
+          : '') +
+        '<div id="pni-prof-msg"></div>' +
+      '</form>';
+    var footer =
+      '<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border border-slate-200 text-xs font-semibold">Batal</button>' +
+      '<button type="submit" form="pni-profile-form" id="pni-prof-save" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold">Simpan Profil</button>';
+    window.openModal('Profil Saya', body, footer);
+  }
+
+  function setProfileMsg(msg, type) {
+    var el = document.getElementById('pni-prof-msg');
+    if (!el) return;
+    var cls = type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700';
+    el.innerHTML = msg ? '<div class="px-3 py-2 rounded-xl border text-xs font-medium ' + cls + '">' + esc(msg) + '</div>' : '';
+  }
+
+  async function submitProfileForm(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    var btn = document.getElementById('pni-prof-save');
+    var val = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    var newPass = val('pni-prof-newpass');
+    if (newPass && newPass.length < 6) {
+      setProfileMsg('Password baru minimal 6 karakter.', 'error');
+      return false;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
+    try {
+      await saveMyProfile({
+        full_name: val('pni-prof-name'),
+        phone: val('pni-prof-phone'),
+        job_title: val('pni-prof-job'),
+        avatar_url: val('pni-prof-avatar'),
+      });
+      if (newPass) {
+        var token = await getValidAccessToken();
+        await sbAuthRequest('/user', { password: newPass }, token, 'PUT');
+      }
+      if (typeof window.applyRoleAccessToUI === 'function') window.applyRoleAccessToUI();
+      setProfileMsg('Profil berhasil disimpan ✨', 'success');
+      notify('Profil berhasil disimpan', 'success');
+    } catch (e) {
+      setProfileMsg(e.message, 'error');
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Simpan Profil'; }
+    return false;
+  }
+
+  function openSetNewPasswordModal() {
+    if (typeof window.openModal !== 'function') return;
+    var body =
+      '<form id="pni-reset-form" onsubmit="return window.PNI_INTEGRATION.submitNewPassword(event)" class="space-y-3 text-sm">' +
+        '<p class="text-xs text-slate-500">Silakan buat password baru untuk akun kamu.</p>' +
+        passwordInputHtml('pni-prof-newpass', 'Password Baru', 'Minimal 6 karakter') +
+        '<div id="pni-prof-msg"></div>' +
+      '</form>';
+    var footer =
+      '<button type="submit" form="pni-reset-form" id="pni-prof-save" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold">Simpan Password</button>';
+    window.openModal('Atur Password Baru', body, footer);
+  }
+
+  async function submitNewPassword(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    var el = document.getElementById('pni-prof-newpass');
+    var pass = el ? el.value : '';
+    if (!pass || pass.length < 6) {
+      setProfileMsg('Password minimal 6 karakter.', 'error');
+      return false;
+    }
+    try {
+      var token = await getValidAccessToken();
+      await sbAuthRequest('/user', { password: pass }, token, 'PUT');
+      setProfileMsg('Password berhasil diganti. Mantap!', 'success');
+      setTimeout(function () { if (typeof window.closeModal === 'function') window.closeModal(); }, 1200);
+    } catch (e) {
+      setProfileMsg(e.message, 'error');
+    }
+    return false;
+  }
+
+  function googleButtonHtml(label) {
+    return (
+      '<div class="flex items-center gap-2 my-3 text-[10px] uppercase tracking-wider text-slate-400"><span class="flex-1 h-px bg-slate-200"></span>atau<span class="flex-1 h-px bg-slate-200"></span></div>' +
+      '<button type="button" onclick="window.PNI_INTEGRATION.handleGoogleLogin()" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold shadow-xs transition flex items-center justify-center gap-2 disabled:opacity-60">' +
+        '<svg class="w-4 h-4" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>' +
+        esc(label || 'Masuk dengan Google') +
+      '</button>'
+    );
   }
 
   function getLoginTab() {
@@ -325,7 +673,8 @@
           '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition disabled:opacity-60" style="background:var(--pni-accent,#0284c7);">' +
             (__authBusy ? 'Memproses...' : 'Masuk dengan Email') +
           '</button>' +
-        '</form>';
+        '</form>' +
+        googleButtonHtml('Masuk dengan Google');
     } else if (__authSubTab === 'signup') {
       formHtml =
         '<form onsubmit="return window.PNI_INTEGRATION.handleEmailSignup(event)" class="space-y-3">' +
@@ -338,6 +687,7 @@
             '<select id="pni-auth-role" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none">' +
               ROLE_OPTIONS.map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(r.label) + '</option>'; }).join('') +
             '</select>' +
+            '<p class="mt-1 text-[10px] text-slate-400">Role Administrator &amp; IT hanya diberikan oleh Administrator.</p>' +
           '</div>' +
           '<div>' +
             '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Email</label>' +
@@ -359,7 +709,8 @@
           '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition disabled:opacity-60">' +
             (__authBusy ? 'Mendaftarkan...' : 'Daftar Akun Baru') +
           '</button>' +
-        '</form>';
+        '</form>' +
+        googleButtonHtml('Daftar / Masuk dengan Google');
     } else {
       formHtml =
         '<form onsubmit="return window.PNI_INTEGRATION.handleForgotPassword(event)" class="space-y-3">' +
@@ -403,7 +754,7 @@
       saveAuthSession(data);
       __authBusy = false;
       __authMsg = '';
-      applyAuthenticatedUser(data.user);
+      await applyAuthenticatedUser(data.user);
     } catch (e) {
       __authBusy = false;
       __authMsg = e.message;
@@ -417,7 +768,8 @@
     if (ev && ev.preventDefault) ev.preventDefault();
     if (__authBusy) return false;
     var fullName = (document.getElementById('pni-auth-name')?.value || '').trim();
-    var roleId = (document.getElementById('pni-auth-role')?.value || 'rnd').trim();
+    var roleId = (document.getElementById('pni-auth-role')?.value || DEFAULT_ROLE_ID).trim();
+    if (!ROLE_OPTIONS.some(function (r) { return r.id === roleId; })) roleId = DEFAULT_ROLE_ID;
     var email = (document.getElementById('pni-auth-email')?.value || '').trim();
     var password = document.getElementById('pni-auth-password')?.value || '';
     if (!email || !password) return false;
@@ -434,7 +786,7 @@
       __authBusy = false;
       if (data && data.access_token && data.user) {
         saveAuthSession(data);
-        applyAuthenticatedUser(data.user);
+        await applyAuthenticatedUser(data.user);
       } else {
         __authMsg = 'Pendaftaran berhasil! Cek kotak masuk atau folder spam email ' + email + ' untuk klik link verifikasi, lalu silakan Masuk.';
         __authMsgType = 'success';
@@ -573,7 +925,7 @@
       };
     }
 
-    // 2. Wrap logoutUser so Supabase cloud session is also cleared cleanly
+    // 2. Wrap logoutUser so Supabase cloud session & cached profile are cleared cleanly
     if (typeof window.logoutUser === 'function') {
       var origLogoutUser = window.logoutUser;
       window.logoutUser = function () {
@@ -582,7 +934,62 @@
           sbAuthRequest('/logout', {}, session.access_token).catch(function () {});
         }
         saveAuthSession(null);
+        removeKey(PROFILE_CACHE_KEY);
         return origLogoutUser();
+      };
+    }
+
+    // 2b. Wrap applyRoleAccessToUI so header shows cloud profile name & avatar
+    if (typeof window.applyRoleAccessToUI === 'function') {
+      var origApplyRole = window.applyRoleAccessToUI;
+      window.applyRoleAccessToUI = function () {
+        var r = origApplyRole.apply(this, arguments);
+        if (hasCloudSession()) {
+          var profile = getCachedProfile();
+          var user = (getAuthSession() || {}).user || {};
+          var displayName = getProfileDisplayName(profile, user);
+          var roleId = resolveRoleId(user, profile);
+          var users = typeof window.getPniUsers === 'function' ? window.getPniUsers() : [];
+          var roleObj = users.find(function (x) { return x.id === roleId; });
+          var lb = document.getElementById('header-user-label');
+          if (lb && displayName) {
+            lb.textContent = displayName.split(' ')[0] + ' · ' + ((roleObj && roleObj.shortRole) || roleId.toUpperCase());
+          }
+          var avatarUrl = (profile && profile.avatar_url) || (user.user_metadata && (user.user_metadata.avatar_url || user.user_metadata.picture)) || '';
+          var av = document.getElementById('header-user-avatar');
+          if (av && avatarUrl) {
+            av.innerHTML = '<img src="' + esc(avatarUrl) + '" alt="" class="w-full h-full object-cover rounded-full" referrerpolicy="no-referrer" />';
+            av.className = 'w-6 h-6 rounded-full overflow-hidden shrink-0 inline-flex items-center justify-center';
+          }
+        }
+        return r;
+      };
+    }
+
+    // 2c. Wrap openAccountModal to offer cloud profile editing (role locked read-only)
+    if (typeof window.openAccountModal === 'function') {
+      var origOpenAccountModal = window.openAccountModal;
+      window.openAccountModal = function () {
+        var r = origOpenAccountModal.apply(this, arguments);
+        if (hasCloudSession()) {
+          var mc = document.getElementById('modal-content');
+          var list = mc && mc.querySelector('.divide-y');
+          if (list && !list.querySelector('[data-pni-edit-profile]')) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('data-pni-edit-profile', '1');
+            btn.className = 'w-full px-4 py-3 flex items-center justify-between hover:bg-sky-50 text-left';
+            btn.innerHTML =
+              '<span class="flex items-center gap-2.5 font-semibold text-sky-700"><span aria-hidden="true">👤</span>Edit Profil Saya (Cloud)</span>' +
+              '<span class="text-slate-400 text-xs">›</span>';
+            btn.onclick = function () { openProfileModal(); };
+            list.insertBefore(btn, list.firstChild);
+          }
+          // Replace local-PIN-only button label if user is logged in via cloud
+          var pinBtn = mc && mc.querySelector('button[onclick="openChangeMyPinModal()"]');
+          if (pinBtn) pinBtn.classList.add('hidden');
+        }
+        return r;
       };
     }
 
@@ -653,6 +1060,10 @@
     if (loginScreen && !loginScreen.classList.contains('hidden') && typeof window.renderLoginSheet === 'function') {
       window.renderLoginSheet('');
     }
+    // Proses token redirect (Google OAuth / konfirmasi email / reset password) atau sync sesi lama
+    finalizeAuthRedirect().then(function (handled) {
+      if (!handled) syncExistingCloudSession();
+    });
   }
 
   function refreshUiIndicators() {
@@ -667,6 +1078,7 @@
   // Jalankan segera sebelum script utama membaca localStorage
   ensureSupabaseConfig();
   ensureGeminiConfig();
+  captureAuthRedirect();
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
@@ -685,7 +1097,7 @@
   }
 
   window.PNI_INTEGRATION = {
-    version: '2.2.0',
+    version: '2.3.0',
     source: env.viaWorker ? 'cloudflare-worker' : 'static-script',
     defaults: DEFAULTS,
     setLoginTab: setLoginTab,
@@ -706,6 +1118,10 @@
     handleEmailLogin: handleEmailLogin,
     handleEmailSignup: handleEmailSignup,
     handleForgotPassword: handleForgotPassword,
+    handleGoogleLogin: handleGoogleLogin,
+    openProfileModal: openProfileModal,
+    submitProfileForm: submitProfileForm,
+    submitNewPassword: submitNewPassword,
     handleLocalPinLogin: function (ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       var inp = document.getElementById('pni-local-pin-input');
