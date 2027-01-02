@@ -3304,6 +3304,8 @@ html.dark .pni-kbd-hint {
   <style id="dwg-print-page-style"></style>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
   <!-- pni-permanent-integration -->
+  <link rel="icon" type="image/svg+xml" href="./pni-icon.svg">
+  <link rel="apple-touch-icon" href="./pni-icon.svg">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#0284c7">
   <script src="./pni-integration.js?v=8"></script>
@@ -3479,11 +3481,11 @@ html.dark .pni-kbd-hint {
             <i id="nav-chevron-qclab" data-lucide="chevron-right" class="w-3.5 h-3.5 shrink-0 transition-transform duration-200 rotate-90"></i>
           </button>
           <div id="nav-group-qclab" class="space-y-0.5 pl-2">
-            <button data-view="compliance" onclick="window.__compTab='all'" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-800 hover:text-white transition text-left">
+            <button data-view="compliance" onclick="window.__compTab='queue'; window.__compQ='';" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-800 hover:text-white transition text-left">
               <i data-lucide="shield-check" class="w-4 h-4 shrink-0"></i><span>Migrasi, Barrier &amp; Solvent</span>
               <span id="badge-compliance" class="hidden ml-auto text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded-full font-bold">0</span>
             </button>
-            <button data-view="compliance" onclick="window.__compTab='Residu'" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-800 hover:text-white transition text-left">
+            <button data-view="compliance" onclick="window.__compTab='Residu'; window.__compQ='Residu';" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-800 hover:text-white transition text-left">
               <i data-lucide="test-tube-2" class="w-4 h-4 shrink-0"></i><span>Uji Residual Solvent</span>
               <span id="badge-residu" class="hidden ml-auto text-[10px] bg-sky-500/20 text-sky-300 px-1.5 py-0.5 rounded-full font-bold">0</span>
             </button>
@@ -4670,7 +4672,7 @@ function renderView() {
   destroyCharts();
   const m = document.getElementById('main-content');
   switch (currentView) {
-    case 'dashboard': renderDashboard(m); break;
+    case 'dashboard': window.__dashSlide = 0; renderDashboard(m); break;
     case 'workarea': window.__dashSlide = 1; renderDashboard(m); break;
     case 'audit': renderAudit(m); break;
     case 'process': renderProcess(m); break;
@@ -14190,15 +14192,35 @@ function setColorViewMode(mode) {
   renderView();
 }
 
+let __colorSearchTimer = null;
 function updateColorSearch(val) {
   colorSearchQuery = val;
+  window.__colorRenderLimit = 60;
+  clearTimeout(__colorSearchTimer);
+  __colorSearchTimer = setTimeout(() => {
+    const wrap = document.getElementById('color-view-wrap');
+    const cnt = document.getElementById('color-search-count');
+    const filtered = getFilteredColors();
+    const total = getColorStandardsSafe().length;
+    if (wrap) wrap.innerHTML = buildColorViewHtml(filtered);
+    if (cnt) cnt.textContent = `Menampilkan ${Math.min(filtered.length, window.__colorRenderLimit || 60)} dari ${filtered.length} cocok (${total} total dokumen)`;
+    if (window.lucide && wrap) {
+      try { lucide.createIcons({ root: wrap }); } catch (_e) { lucide.createIcons(); }
+    }
+  }, 180);
+}
+
+function showMoreColors() {
+  window.__colorRenderLimit = (window.__colorRenderLimit || 60) + 60;
   const wrap = document.getElementById('color-view-wrap');
   const cnt = document.getElementById('color-search-count');
   const filtered = getFilteredColors();
   const total = getColorStandardsSafe().length;
   if (wrap) wrap.innerHTML = buildColorViewHtml(filtered);
-  if (cnt) cnt.textContent = `Menampilkan ${filtered.length} dari ${total} dokumen`;
-  if (window.lucide) lucide.createIcons();
+  if (cnt) cnt.textContent = `Menampilkan ${Math.min(filtered.length, window.__colorRenderLimit)} dari ${filtered.length} cocok (${total} total dokumen)`;
+  if (window.lucide && wrap) {
+    try { lucide.createIcons({ root: wrap }); } catch (_e) { lucide.createIcons(); }
+  }
 }
 
 function colorLoanBadgeHtml(loan) {
@@ -14262,8 +14284,16 @@ function buildColorListHtml(list) {
 }
 
 function buildColorViewHtml(list) {
-  if (getColorViewMode() === 'list') return buildColorListHtml(list);
-  return `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">${buildColorCardsHtml(list)}</div>`;
+  const limit = window.__colorRenderLimit || 60;
+  const shown = list.length > limit ? list.slice(0, limit) : list;
+  const remaining = list.length - shown.length;
+  const body = getColorViewMode() === 'list'
+    ? buildColorListHtml(shown)
+    : `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">${buildColorCardsHtml(shown)}</div>`;
+  const moreBtn = remaining > 0
+    ? `<div class="pt-3 flex justify-center"><button type="button" onclick="showMoreColors()" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold text-slate-700 shadow-xs transition">Tampilkan ${Math.min(60, remaining)} lagi (sisa ${remaining} dari ${list.length})</button></div>`
+    : '';
+  return body + moreBtn;
 }
 
 function colorStatusPill(st) {
@@ -23727,7 +23757,10 @@ function renderCompliance(el) {
   ensureComplianceTests();
   const queue = ensureQcLabQueue();
   const list = state.complianceTests || [];
-  const mainTab = window.__compTab || 'queue'; // 'queue' | 'history'
+  const rawTab = window.__compTab || 'queue';
+  const mainTab = (rawTab === 'history' || rawTab === 'queue') ? rawTab : 'queue';
+  if (rawTab === 'Residu' && !window.__compQ) window.__compQ = 'Residu';
+  if (rawTab === 'Residu' || rawTab === 'all') window.__compTab = 'queue';
   const flt = window.__compFilter || 'all';
   const q = String(window.__compQ || '').trim().toLowerCase();
 

@@ -61,7 +61,7 @@ class HeadIntegrationInjector {
     this.injected = true;
     const safeJson = JSON.stringify(this.config).replace(/</g, "\\u003c");
     el.append(
-      `\n<!-- pni-permanent-integration-worker -->\n<script>window.__PNI_ENV__=${safeJson};</script>\n<script src="/pni-integration.js?v=7"></script>\n`,
+      `\n<!-- pni-permanent-integration-worker -->\n<link rel="icon" type="image/svg+xml" href="/pni-icon.svg">\n<link rel="apple-touch-icon" href="/pni-icon.svg">\n<link rel="manifest" href="/manifest.json">\n<meta name="theme-color" content="#0284c7">\n<script>window.__PNI_ENV__=${safeJson};</script>\n<script src="/pni-integration.js?v=8"></script>\n<script src="/pni-features.js?v=1" defer></script>\n`,
       { html: true }
     );
   }
