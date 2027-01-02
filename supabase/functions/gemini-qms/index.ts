@@ -38,7 +38,7 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 function buildFriendlyPersona(mascotName: string): string {
-  const name = mascotName.trim() || "Dark Hero";
+  const name = mascotName.trim() || "Chiko";
   return [
     `Kamu adalah ${name}, partner kerja sekaligus asisten AI PNI-QMS di PT Putra Naga Indotama (industri flexible packaging, ISO 9001:2015).`,
     `Gaya bicara wajib:`,
@@ -135,7 +135,7 @@ Deno.serve(async (req: Request) => {
   const isVisionRequest = typeof body.imageBase64 === "string" && body.imageBase64.trim().length > 0;
   const mascotName = typeof body.mascotName === "string" && body.mascotName.trim()
     ? body.mascotName.trim()
-    : "Dark Hero";
+    : "Chiko";
 
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
 

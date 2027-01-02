@@ -4,7 +4,7 @@ const DEFAULT_ENV = {
   workspaceId: "pni-main",
   geminiEdgeUrl: "https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms",
   geminiModel: "gemini-3.5-flash-lite",
-  mascotName: "Dark Hero",
+  mascotName: "Chiko",
 };
 
 const CORS_HEADERS = {
@@ -61,7 +61,7 @@ class HeadIntegrationInjector {
     this.injected = true;
     const safeJson = JSON.stringify(this.config).replace(/</g, "\\u003c");
     el.append(
-      `\n<!-- pni-permanent-integration-worker -->\n<link rel="icon" type="image/png" href="/logo-PNI.png">\n<link rel="apple-touch-icon" href="/logo-PNI.png">\n<link rel="manifest" href="/manifest.json">\n<meta name="theme-color" content="#0284c7">\n<script>window.__PNI_ENV__=${safeJson};</script>\n<script src="/pni-integration.js?v=8"></script>\n<script src="/pni-features.js?v=1" defer></script>\n`,
+      `\n<!-- pni-permanent-integration-worker -->\n<link rel="icon" type="image/png" href="/logo-PNI.png">\n<link rel="apple-touch-icon" href="/logo-PNI.png">\n<link rel="manifest" href="/manifest.json">\n<meta name="theme-color" content="#0284c7">\n<script>window.__PNI_ENV__=${safeJson};</script>\n<script src="/pni-integration.js?v=9"></script>\n<script src="/pni-features.js?v=1" defer></script>\n`,
       { html: true }
     );
   }

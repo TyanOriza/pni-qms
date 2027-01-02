@@ -9,7 +9,7 @@ const SHELL_ASSETS = [
   '/',
   '/manifest.json',
   '/logo-PNI.png',
-  '/pni-integration.js?v=8',
+  '/pni-integration.js?v=9',
   '/pni-features.js?v=1',
 ];
 

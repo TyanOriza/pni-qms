@@ -36,7 +36,7 @@ jobs:
               "  <link rel=\"apple-touch-icon\" href=\"./logo-PNI.png\">\n"
               "  <link rel=\"manifest\" href=\"./manifest.json\">\n"
               "  <meta name=\"theme-color\" content=\"#0284c7\">\n"
-              "  <script src=\"./pni-integration.js?v=8\"></script>\n"
+              "  <script src=\"./pni-integration.js?v=9\"></script>\n"
               "  <script src=\"./pni-features.js?v=1\" defer></script>\n"
           )
 

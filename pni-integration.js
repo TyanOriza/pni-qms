@@ -31,7 +31,7 @@
       edgeUrl: env.geminiEdgeUrl || 'https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms',
       proxyUrl: '/api/ai',
       model: env.geminiModel || 'gemini-3.5-flash-lite',
-      mascotName: env.mascotName || 'Dark Hero',
+      mascotName: env.mascotName || 'Chiko',
     },
   };
 
