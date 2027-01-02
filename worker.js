@@ -61,7 +61,7 @@ class HeadIntegrationInjector {
     this.injected = true;
     const safeJson = JSON.stringify(this.config).replace(/</g, "\\u003c");
     el.append(
-      `\n<!-- pni-permanent-integration-worker -->\n<script>window.__PNI_ENV__=${safeJson};</script>\n<script src="/pni-integration.js?v=1"></script>\n`,
+      `\n<!-- pni-permanent-integration-worker -->\n<script>window.__PNI_ENV__=${safeJson};</script>\n<script src="/pni-integration.js?v=2"></script>\n`,
       { html: true }
     );
   }

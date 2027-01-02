@@ -1,15 +1,21 @@
 /**
- * PNI-QMS Permanent Integration Bootstrap
- * ----------------------------------------
- * File ini terpisah dari index.html agar integrasi Supabase, Google AI Studio
- * (via Supabase Edge Function), dan Cloudflare tetap permanen walaupun
- * index.html di GitHub ditimpa versi terbaru.
+ * PNI-QMS Permanent Integration Bootstrap v2.0
+ * --------------------------------------------
+ * Terpisah dari index.html agar seluruh integrasi berikut tetap PERMANEN
+ * meskipun index.html di GitHub ditimpa versi terbaru:
+ *  1. Supabase Cloud Sync defaults
+ *  2. Google AI Studio (Gemini) via Supabase Edge Function + Worker proxy fallback
+ *  3. Supabase Auth: Sign Up, Log In, Reset Password (Email) di layar Login
+ *     (bersebelahan dengan tab PIN Lokal bawaan)
  *
- * Aman untuk sisi klien: hanya menyimpan Supabase publishable key & URL publik.
- * GEMINI_API_KEY disimpan aman di Supabase Edge Function Secrets.
+ * Aman untuk sisi klien: hanya memakai Supabase publishable key & URL publik.
+ * GEMINI_API_KEY tetap tersimpan aman di Supabase Edge Function Secrets.
  */
 (function () {
   'use strict';
+
+  if (typeof window !== 'undefined' && window.__PNI_INTEGRATION_LOADED__) return;
+  if (typeof window !== 'undefined') window.__PNI_INTEGRATION_LOADED__ = true;
 
   var env = (typeof window !== 'undefined' && window.__PNI_ENV__) || {};
 
@@ -23,6 +29,7 @@
     gemini: {
       mode: 'edge',
       edgeUrl: env.geminiEdgeUrl || 'https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms',
+      proxyUrl: '/api/ai',
       model: env.geminiModel || 'gemini-3.5-flash-lite',
       mascotName: env.mascotName || 'Dark Hero',
     },
@@ -30,6 +37,23 @@
 
   var SB_CFG_KEY = 'pni_supabase_config_v1';
   var GEMINI_CFG_KEY = 'pni_gemini_config_v1';
+  var AUTH_SESSION_KEY = 'pni_sb_auth_session_v1';
+  var AUTH_MODE_KEY = 'pni_login_tab_v1'; // 'email' | 'pin'
+  var ACTIVE_USER_KEY_FALLBACK = 'pni_active_user_v1';
+
+  var ROLE_OPTIONS = [
+    { id: 'admin', label: 'Administrator & IT (Akses Penuh)' },
+    { id: 'rnd', label: 'Staff R&D (TDS, Warna, MSDS, CPAR)' },
+    { id: 'qc', label: 'QC Inspector (Inspeksi, COA, Hold)' },
+    { id: 'ppic', label: 'Return & Karantina (NCR, Opname)' },
+    { id: 'marketing', label: 'Tim R&D & Formulasi' },
+  ];
+
+  var __authSubTab = 'login'; // 'login' | 'signup' | 'forgot'
+  var __authBusy = false;
+  var __authMsg = '';
+  var __authMsgType = 'info'; // 'error' | 'success' | 'info'
+  var __hooksInstalled = false;
 
   function readJson(key) {
     try {
@@ -45,8 +69,30 @@
   function writeJson(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
-    } catch (_e) {
-      // Abaikan jika storage diblokir browser (private mode ketat)
+    } catch (_e) {}
+  }
+
+  function removeKey(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (_e) {}
+  }
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function notify(msg, type) {
+    if (typeof window.toast === 'function') {
+      try {
+        window.toast(msg, type || 'info');
+        return;
+      } catch (_e) {}
     }
   }
 
@@ -62,7 +108,6 @@
       });
       return;
     }
-
     var changed = false;
     if (!existing.url || !String(existing.url).trim()) {
       existing.url = DEFAULTS.supabase.url;
@@ -95,7 +140,6 @@
       });
       return;
     }
-
     var changed = false;
     var hasCustomApiKey = existing.mode === 'apikey' && existing.apiKey && String(existing.apiKey).trim().length > 0;
 
@@ -107,7 +151,7 @@
       existing.edgeUrl = DEFAULTS.gemini.edgeUrl;
       changed = true;
     }
-    if (!existing.model || !String(existing.model).trim()) {
+    if (!existing.model || !String(existing.model).trim() || existing.model === 'gemini-2.5-flash') {
       existing.model = DEFAULTS.gemini.model;
       changed = true;
     }
@@ -118,27 +162,392 @@
     if (changed) writeJson(GEMINI_CFG_KEY, existing);
   }
 
+  function getSbBase() {
+    var cfg = readJson(SB_CFG_KEY) || DEFAULTS.supabase;
+    return {
+      url: String(cfg.url || DEFAULTS.supabase.url).replace(/\/+$/, ''),
+      anonKey: cfg.anonKey || DEFAULTS.supabase.anonKey,
+    };
+  }
+
+  function sbAuthHeaders(accessToken) {
+    var sb = getSbBase();
+    var headers = {
+      apikey: sb.anonKey,
+      'Content-Type': 'application/json',
+    };
+    if (accessToken) {
+      headers.Authorization = 'Bearer ' + accessToken;
+    } else if (sb.anonKey && sb.anonKey.indexOf('sb_publishable_') !== 0) {
+      headers.Authorization = 'Bearer ' + sb.anonKey;
+    }
+    return headers;
+  }
+
+  function getAuthSession() {
+    return readJson(AUTH_SESSION_KEY);
+  }
+
+  function saveAuthSession(session) {
+    if (!session) {
+      removeKey(AUTH_SESSION_KEY);
+      return;
+    }
+    writeJson(AUTH_SESSION_KEY, {
+      access_token: session.access_token || '',
+      refresh_token: session.refresh_token || '',
+      expires_at: session.expires_at || (Math.floor(Date.now() / 1000) + (session.expires_in || 3600)),
+      user: session.user || null,
+    });
+  }
+
+  function mapAuthError(rawMsg) {
+    var m = String(rawMsg || '').toLowerCase();
+    if (m.includes('invalid login credentials')) return 'Email atau password salah.';
+    if (m.includes('email not confirmed')) return 'Email belum diverifikasi. Cek kotak masuk atau folder spam email Anda.';
+    if (m.includes('user already registered') || m.includes('already exists')) return 'Email ini sudah terdaftar. Silakan masuk atau gunakan Lupa Password.';
+    if (m.includes('password should be at least')) return 'Password minimal 6 karakter.';
+    if (m.includes('rate limit')) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
+    if (m.includes('unable to validate email')) return 'Format email tidak valid.';
+    return rawMsg || 'Terjadi kesalahan saat menghubungi Supabase Auth.';
+  }
+
+  async function sbAuthRequest(path, body, accessToken) {
+    var sb = getSbBase();
+    var res = await fetch(sb.url + '/auth/v1' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: sbAuthHeaders(accessToken),
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      var errMsg = data.msg || data.error_description || data.error || ('HTTP ' + res.status);
+      throw new Error(mapAuthError(errMsg));
+    }
+    return data;
+  }
+
+  function getActiveUserKey() {
+    return typeof window.PNI_ACTIVE_USER_KEY === 'string'
+      ? window.PNI_ACTIVE_USER_KEY
+      : ACTIVE_USER_KEY_FALLBACK;
+  }
+
+  function resolveRoleId(user) {
+    var meta = (user && user.user_metadata) || {};
+    var requested = String(meta.role_id || '').trim();
+    var valid = ROLE_OPTIONS.some(function (r) { return r.id === requested; });
+    return valid ? requested : 'admin';
+  }
+
+  function applyAuthenticatedUser(user) {
+    var roleId = resolveRoleId(user);
+    try {
+      localStorage.setItem(getActiveUserKey(), roleId);
+    } catch (_e) {}
+    if (typeof window.hideLoginScreen === 'function') window.hideLoginScreen();
+    if (typeof window.applyRoleAccessToUI === 'function') window.applyRoleAccessToUI();
+    if (typeof window.navigate === 'function') window.navigate('dashboard');
+    var displayName = (user && user.user_metadata && user.user_metadata.full_name) || (user && user.email) || roleId;
+    notify('Selamat datang, ' + displayName, 'success');
+  }
+
+  function getLoginTab() {
+    try {
+      var t = localStorage.getItem(AUTH_MODE_KEY);
+      return t === 'pin' ? 'pin' : 'email';
+    } catch (_e) {
+      return 'email';
+    }
+  }
+
+  function setLoginTab(tab) {
+    try {
+      localStorage.setItem(AUTH_MODE_KEY, tab === 'pin' ? 'pin' : 'email');
+    } catch (_e) {}
+    __authMsg = '';
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+  }
+
+  function setAuthSubTab(sub) {
+    __authSubTab = sub;
+    __authMsg = '';
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+  }
+
+  function buildAuthMessageHtml() {
+    if (!__authMsg) return '';
+    var cls =
+      __authMsgType === 'error'
+        ? 'bg-rose-50 border-rose-200 text-rose-700'
+        : __authMsgType === 'success'
+          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+          : 'bg-sky-50 border-sky-200 text-sky-700';
+    return '<div class="px-3 py-2 rounded-xl border text-xs font-medium ' + cls + '">' + esc(__authMsg) + '</div>';
+  }
+
+  function renderEmailAuthCard(sheet) {
+    var session = getAuthSession();
+    var savedEmail = (session && session.user && session.user.email) || '';
+    var tabsHtml =
+      '<div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 mb-4">' +
+        '<button type="button" onclick="window.PNI_INTEGRATION.setLoginTab(\'email\')" class="py-1.5 rounded-lg text-xs font-bold transition bg-white text-slate-900 shadow-xs">Email (Cloud)</button>' +
+        '<button type="button" onclick="window.PNI_INTEGRATION.setLoginTab(\'pin\')" class="py-1.5 rounded-lg text-xs font-semibold transition text-slate-500 hover:text-slate-800">PIN Lokal</button>' +
+      '</div>';
+
+    var subNavHtml =
+      '<div class="flex items-center gap-4 border-b border-slate-200 mb-4 text-xs">' +
+        '<button type="button" onclick="window.PNI_INTEGRATION.setAuthSubTab(\'login\')" class="pb-2 font-bold border-b-2 transition ' + (__authSubTab === 'login' ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-400 hover:text-slate-700') + '">Masuk</button>' +
+        '<button type="button" onclick="window.PNI_INTEGRATION.setAuthSubTab(\'signup\')" class="pb-2 font-bold border-b-2 transition ' + (__authSubTab === 'signup' ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-400 hover:text-slate-700') + '">Daftar Akun</button>' +
+        '<button type="button" onclick="window.PNI_INTEGRATION.setAuthSubTab(\'forgot\')" class="pb-2 font-bold border-b-2 transition ml-auto ' + (__authSubTab === 'forgot' ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-400 hover:text-slate-700') + '">Lupa Password</button>' +
+      '</div>';
+
+    var formHtml = '';
+    if (__authSubTab === 'login') {
+      formHtml =
+        '<form onsubmit="return window.PNI_INTEGRATION.handleEmailLogin(event)" class="space-y-3">' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Email</label>' +
+            '<input id="pni-auth-email" type="email" required value="' + esc(savedEmail) + '" placeholder="nama@perusahaan.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Password</label>' +
+            '<input id="pni-auth-password" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '</div>' +
+          buildAuthMessageHtml() +
+          '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition disabled:opacity-60" style="background:var(--pni-accent,#0284c7);">' +
+            (__authBusy ? 'Memproses...' : 'Masuk dengan Email') +
+          '</button>' +
+        '</form>';
+    } else if (__authSubTab === 'signup') {
+      formHtml =
+        '<form onsubmit="return window.PNI_INTEGRATION.handleEmailSignup(event)" class="space-y-3">' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Nama Lengkap</label>' +
+            '<input id="pni-auth-name" type="text" required placeholder="Contoh: Budi Santoso" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Bagian / Role</label>' +
+            '<select id="pni-auth-role" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none">' +
+              ROLE_OPTIONS.map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(r.label) + '</option>'; }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Email</label>' +
+            '<input id="pni-auth-email" type="email" required placeholder="nama@perusahaan.com" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Password</label>' +
+            '<input id="pni-auth-password" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '</div>' +
+          buildAuthMessageHtml() +
+          '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition disabled:opacity-60">' +
+            (__authBusy ? 'Mendaftarkan...' : 'Daftar Akun Baru') +
+          '</button>' +
+        '</form>';
+    } else {
+      formHtml =
+        '<form onsubmit="return window.PNI_INTEGRATION.handleForgotPassword(event)" class="space-y-3">' +
+          '<p class="text-xs text-slate-500">Masukkan email terdaftar Anda. Link reset password akan dikirim melalui Supabase Auth.</p>' +
+          '<div>' +
+            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Email</label>' +
+            '<input id="pni-auth-email" type="email" required value="' + esc(savedEmail) + '" placeholder="nama@perusahaan.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />' +
+          '</div>' +
+          buildAuthMessageHtml() +
+          '<button type="submit" ' + (__authBusy ? 'disabled' : '') + ' class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow-sm transition disabled:opacity-60">' +
+            (__authBusy ? 'Mengirim...' : 'Kirim Link Reset Password') +
+          '</button>' +
+        '</form>';
+    }
+
+    sheet.innerHTML =
+      tabsHtml +
+      subNavHtml +
+      formHtml +
+      '<div class="mt-4 pt-3 border-t border-slate-100 text-[10px] text-slate-400 text-center">' +
+        'Terhubung ke <b>Supabase Auth</b> · Gunakan tab <b>PIN Lokal</b> jika sedang offline' +
+      '</div>';
+
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (_e) {}
+    }
+  }
+
+  async function handleEmailLogin(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (__authBusy) return false;
+    var email = (document.getElementById('pni-auth-email')?.value || '').trim();
+    var password = document.getElementById('pni-auth-password')?.value || '';
+    if (!email || !password) return false;
+
+    __authBusy = true;
+    __authMsg = '';
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    try {
+      var data = await sbAuthRequest('/token?grant_type=password', { email: email, password: password });
+      saveAuthSession(data);
+      __authBusy = false;
+      __authMsg = '';
+      applyAuthenticatedUser(data.user);
+    } catch (e) {
+      __authBusy = false;
+      __authMsg = e.message;
+      __authMsgType = 'error';
+      if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    }
+    return false;
+  }
+
+  async function handleEmailSignup(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (__authBusy) return false;
+    var fullName = (document.getElementById('pni-auth-name')?.value || '').trim();
+    var roleId = (document.getElementById('pni-auth-role')?.value || 'rnd').trim();
+    var email = (document.getElementById('pni-auth-email')?.value || '').trim();
+    var password = document.getElementById('pni-auth-password')?.value || '';
+    if (!email || !password) return false;
+
+    __authBusy = true;
+    __authMsg = '';
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    try {
+      var data = await sbAuthRequest('/signup', {
+        email: email,
+        password: password,
+        data: { full_name: fullName, role_id: roleId },
+      });
+      __authBusy = false;
+      if (data && data.access_token && data.user) {
+        saveAuthSession(data);
+        applyAuthenticatedUser(data.user);
+      } else {
+        __authMsg = 'Pendaftaran berhasil! Cek kotak masuk atau folder spam email ' + email + ' untuk klik link verifikasi, lalu silakan Masuk.';
+        __authMsgType = 'success';
+        __authSubTab = 'login';
+        if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+      }
+    } catch (e) {
+      __authBusy = false;
+      __authMsg = e.message;
+      __authMsgType = 'error';
+      if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    }
+    return false;
+  }
+
+  async function handleForgotPassword(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (__authBusy) return false;
+    var email = (document.getElementById('pni-auth-email')?.value || '').trim();
+    if (!email) return false;
+
+    __authBusy = true;
+    __authMsg = '';
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    try {
+      await sbAuthRequest('/recover', { email: email });
+      __authBusy = false;
+      __authMsg = 'Link reset password telah dikirim ke ' + email + '. Silakan cek email Anda.';
+      __authMsgType = 'success';
+    } catch (e) {
+      __authBusy = false;
+      __authMsg = e.message;
+      __authMsgType = 'error';
+    }
+    if (typeof window.renderLoginSheet === 'function') window.renderLoginSheet('');
+    return false;
+  }
+
+  function installAppHooks() {
+    if (__hooksInstalled) return;
+    __hooksInstalled = true;
+
+    // 1. Wrap renderLoginSheet to add permanent Email (Cloud) tab alongside PIN Lokal
+    if (typeof window.renderLoginSheet === 'function') {
+      var origRenderLoginSheet = window.renderLoginSheet;
+      window.renderLoginSheet = function (errorMsg) {
+        var sheet = document.getElementById('login-sheet');
+        if (!sheet) return origRenderLoginSheet(errorMsg);
+        if (getLoginTab() === 'email') {
+          renderEmailAuthCard(sheet);
+          return;
+        }
+        origRenderLoginSheet(errorMsg);
+        if (!sheet.querySelector('[data-pni-login-tabs]')) {
+          var switcher = document.createElement('div');
+          switcher.setAttribute('data-pni-login-tabs', '1');
+          switcher.className = 'grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 mb-4';
+          switcher.innerHTML =
+            '<button type="button" onclick="window.PNI_INTEGRATION.setLoginTab(\'email\')" class="py-1.5 rounded-lg text-xs font-semibold transition text-slate-500 hover:text-slate-800">Email (Cloud)</button>' +
+            '<button type="button" onclick="window.PNI_INTEGRATION.setLoginTab(\'pin\')" class="py-1.5 rounded-lg text-xs font-bold transition bg-white text-slate-900 shadow-xs">PIN Lokal</button>';
+          sheet.insertBefore(switcher, sheet.firstChild);
+        }
+      };
+    }
+
+    // 2. Wrap logoutUser so Supabase cloud session is also cleared cleanly
+    if (typeof window.logoutUser === 'function') {
+      var origLogoutUser = window.logoutUser;
+      window.logoutUser = function () {
+        var session = getAuthSession();
+        if (session && session.access_token) {
+          sbAuthRequest('/logout', {}, session.access_token).catch(function () {});
+        }
+        saveAuthSession(null);
+        return origLogoutUser();
+      };
+    }
+
+    // 3. Wrap callGeminiProxyOrLocal to retry via Worker /api/ai proxy if direct Edge call fails
+    if (typeof window.callGeminiProxyOrLocal === 'function') {
+      var origCallGemini = window.callGeminiProxyOrLocal;
+      window.callGeminiProxyOrLocal = async function (promptText) {
+        ensureGeminiConfig();
+        try {
+          return await origCallGemini(promptText);
+        } catch (err) {
+          var isHosted = /^https?:$/.test(window.location.protocol);
+          if (!isHosted || (err && err.message === 'NO_CONFIG')) throw err;
+          var res = await fetch(DEFAULTS.gemini.proxyUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              prompt: String(promptText || ''),
+              model: DEFAULTS.gemini.model,
+            }),
+          });
+          if (!res.ok) throw err;
+          var data = await res.json();
+          return data.text || data.reply || data.output || JSON.stringify(data);
+        }
+      };
+    }
+
+    // Re-render login sheet if currently visible so Email tab appears immediately
+    var loginScreen = document.getElementById('login-screen');
+    if (loginScreen && !loginScreen.classList.contains('hidden') && typeof window.renderLoginSheet === 'function') {
+      window.renderLoginSheet('');
+    }
+  }
+
   function refreshUiIndicators() {
     try {
       if (typeof window.updateSupabaseIndicator === 'function') window.updateSupabaseIndicator();
       if (typeof window.updateNetSyncPill === 'function') window.updateNetSyncPill();
       if (typeof window.applyAiMascotName === 'function') window.applyAiMascotName();
-    } catch (_e) {
-      // Aman diabaikan jika versi index.html tidak memiliki helper tersebut
-    }
+    } catch (_e) {}
+    installAppHooks();
   }
 
-  function applyDefaults() {
-    ensureSupabaseConfig();
-    ensureGeminiConfig();
-  }
-
-  // Jalankan segera sebelum script inisialisasi utama index.html membaca localStorage
-  applyDefaults();
+  // Jalankan segera sebelum script utama membaca localStorage
+  ensureSupabaseConfig();
+  ensureGeminiConfig();
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', refreshUiIndicators);
+      document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(refreshUiIndicators, 0);
+      });
     } else {
       setTimeout(refreshUiIndicators, 0);
     }
@@ -151,12 +560,33 @@
   }
 
   window.PNI_INTEGRATION = {
-    version: '1.0.0',
+    version: '2.0.0',
     source: env.viaWorker ? 'cloudflare-worker' : 'static-script',
     defaults: DEFAULTS,
+    setLoginTab: setLoginTab,
+    setAuthSubTab: setAuthSubTab,
+    handleEmailLogin: handleEmailLogin,
+    handleEmailSignup: handleEmailSignup,
+    handleForgotPassword: handleForgotPassword,
+    getAuthUser: function () {
+      var s = getAuthSession();
+      return (s && s.user) || null;
+    },
+    askAI: async function (prompt, model) {
+      var res = await fetch(DEFAULTS.gemini.edgeUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: String(prompt || ''),
+          model: model || DEFAULTS.gemini.model,
+        }),
+      });
+      return res.json();
+    },
     status: function () {
       var sb = readJson(SB_CFG_KEY) || {};
       var ai = readJson(GEMINI_CFG_KEY) || {};
+      var auth = getAuthSession();
       return {
         supabase: {
           url: sb.url || '',
@@ -164,6 +594,11 @@
           workspaceId: sb.workspaceId || '',
           autoSync: !!sb.autoSync,
           lastSync: sb.lastSync || '',
+        },
+        auth: {
+          loggedIn: !!(auth && auth.access_token),
+          email: (auth && auth.user && auth.user.email) || '',
+          roleId: auth && auth.user ? resolveRoleId(auth.user) : '',
         },
         gemini: {
           mode: ai.mode || '',
