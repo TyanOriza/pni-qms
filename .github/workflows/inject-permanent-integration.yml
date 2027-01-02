@@ -1,0 +1,69 @@
+name: Keep Permanent Integration
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - index.html
+      - pni-integration.js
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ensure-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Inject pni-integration.js into index.html if missing
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          index_path = Path("index.html")
+          html = index_path.read_text(encoding="utf-8")
+          marker = "<!-- pni-permanent-integration -->"
+          snippet = (
+              "\n  <!-- pni-permanent-integration -->\n"
+              "  <script src=\"./pni-integration.js?v=1\"></script>\n"
+          )
+
+          if marker in html or "pni-integration.js" in html:
+              print("Integration script already present in index.html.")
+              raise SystemExit(0)
+
+          if "</head>" in html.lower():
+              new_html, count = re.subn(
+                  r"</head>",
+                  snippet + "</head>",
+                  html,
+                  count=1,
+                  flags=re.IGNORECASE,
+              )
+          else:
+              new_html = snippet + html
+              count = 1
+
+          if count > 0 and new_html != html:
+              index_path.write_text(new_html, encoding="utf-8")
+              print("Injected pni-integration.js into index.html.")
+          PY
+
+      - name: Commit & push if updated
+        run: |
+          if git diff --quiet index.html; then
+            echo "Tidak ada perubahan pada index.html."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git commit -m "chore(integration): auto-inject pni-integration.js [skip ci]"
+          git push

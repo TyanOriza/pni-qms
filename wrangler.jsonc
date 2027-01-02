@@ -1,0 +1,21 @@
+{
+  "name": "pni-qms",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-17",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/index.html", "/api/*"]
+  },
+  "vars": {
+    "SUPABASE_URL": "https://ljmxxqpywfazkillyyqd.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_heFi3iUZpf1XdietorAaww_uh62F9Si",
+    "SUPABASE_WORKSPACE_ID": "pni-main",
+    "GEMINI_EDGE_URL": "https://ljmxxqpywfazkillyyqd.supabase.co/functions/v1/gemini-qms",
+    "GEMINI_MODEL": "gemini-2.5-flash",
+    "AI_MASCOT_NAME": "Dark Hero"
+  }
+}
