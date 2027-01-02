@@ -3304,7 +3304,7 @@ html.dark .pni-kbd-hint {
   <style id="dwg-print-page-style"></style>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
   <!-- pni-permanent-integration -->
-  <script src="./pni-integration.js?v=2"></script>
+  <script src="./pni-integration.js?v=3"></script>
 </head>
 <body class="m-0 p-0 bg-slate-100 text-slate-800 antialiased overflow-x-clip">
 
@@ -17641,31 +17641,31 @@ function renderRoleAvatarHtml(u, sizeClass = 'w-11 h-11', radiusClass = 'rounded
 const DEFAULT_PNI_USERS = [
   {
     id: 'admin', name: 'Dark Hero', roleTitle: 'Administrator & IT', shortRole: 'Admin-IT',
-    initials: 'DH', pin: '1234', badgeBg: 'bg-sky-100 text-sky-700',
+    initials: 'DH', pin: 'Kimiko222', badgeBg: 'bg-sky-100 text-sky-700',
     desc: 'Akses penuh sistem, kelola akun & backup',
     allowed: [...ALL_VIEWS]
   },
   {
     id: 'rnd', name: 'Septian Rahmadi', roleTitle: 'Staff R&D', shortRole: 'R&D',
-    initials: 'SR', pin: '1111', badgeBg: 'bg-indigo-100 text-indigo-700',
+    initials: 'SR', pin: 'Kimiko222', badgeBg: 'bg-indigo-100 text-indigo-700',
     desc: 'TDS, Warna, Drawing, Trial, MSDS & CPAR',
     allowed: ['dashboard', 'workarea', 'requests', 'tds', 'colors', 'drawing', 'mir', 'trials', 'compliance', 'coa', 'msds', 'audit', 'cpar']
   },
   {
     id: 'qc', name: 'Tim QC Line', roleTitle: 'QC Inspector', shortRole: 'QC',
-    initials: 'QC', pin: '2222', badgeBg: 'bg-emerald-100 text-emerald-700',
+    initials: 'QC', pin: 'Kimiko222', badgeBg: 'bg-emerald-100 text-emerald-700',
     desc: 'QC Proses, Incoming, Return, NCR & CPAR',
     allowed: ['dashboard', 'workarea', 'incoming', 'process', 'coa', 'inventory', 'returns', 'cpar', 'mir', 'tds', 'colors', 'compliance']
   },
   {
     id: 'ppic', name: 'Tim Return', roleTitle: 'Return & Karantina', shortRole: 'Return',
-    initials: 'RT', pin: '3333', badgeBg: 'bg-amber-100 text-amber-700',
+    initials: 'RT', pin: 'Kimiko222', badgeBg: 'bg-amber-100 text-amber-700',
     desc: 'Hold, Return Barang Bag, NCR, CPAR & Opname',
     allowed: ['dashboard', 'workarea', 'inventory', 'returns', 'cpar', 'opname', 'audit', 'compliance']
   },
   {
     id: 'marketing', name: 'Tim R&D', roleTitle: 'R&D & Formulasi', shortRole: 'R&D',
-    initials: 'RD', pin: '4444', badgeBg: 'bg-cyan-100 text-cyan-700',
+    initials: 'RD', pin: 'Kimiko222', badgeBg: 'bg-cyan-100 text-cyan-700',
     desc: 'Master TDS, Warna, Drawing, Trial & MSDS',
     allowed: ['dashboard', 'workarea', 'requests', 'tds', 'colors', 'drawing', 'mir', 'trials', 'compliance', 'coa', 'msds', 'audit', 'cpar']
   }
@@ -18057,7 +18057,7 @@ function renderLoginSheet(errorMsg = '') {
         </button>` : ''}
       </div>
       <div class="mt-4 pt-3 border-t border-slate-100 text-[10px] text-slate-400 text-center">
-        Tahap 1 (PIN lokal browser) · Default PIN: Dark Hero <b>1234</b>, Staff R&amp;D <b>1111</b>, QC <b>2222</b>, Return <b>3333</b>, Tim R&amp;D <b>4444</b>
+        PIN lokal browser · Hubungi Administrator untuk PIN akses.
       </div>
     `;
   } else {
@@ -18074,24 +18074,38 @@ function renderLoginSheet(errorMsg = '') {
           <div class="text-[11px] text-slate-500 truncate">${escapeHtml(u.roleTitle)}</div>
         </div>
       </div>
-      <div class="text-center mb-4">
-        <div class="text-xs font-semibold text-slate-600 mb-3">Masukkan 4-digit PIN</div>
-        <div id="pni-pin-dots" class="flex items-center justify-center gap-4 ${errorMsg ? 'pni-shake' : ''}">
-          ${[0,1,2,3].map(i => `<span class="w-4 h-4 rounded-full border-2 ${i < pniLoginPinBuf.length ? 'bg-sky-600 border-sky-600 scale-110' : 'border-slate-300 bg-transparent'} transition-all"></span>`).join('')}
+      <form onsubmit="return submitLocalPinForm(event)" class="space-y-3">
+        <div>
+          <label for="pni-local-pin-input" class="block text-xs font-semibold text-slate-600 mb-1.5">Masukkan PIN / Password Akun</label>
+          <input id="pni-local-pin-input" type="password" autocomplete="current-password" required placeholder="Masukkan PIN lokal..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" />
         </div>
-        ${errorMsg ? `<div class="text-xs font-semibold text-rose-600 mt-2.5">${escapeHtml(errorMsg)}</div>` : '<div class="h-5 mt-2.5"></div>'}
-      </div>
-      <div class="grid grid-cols-3 gap-2.5 max-w-[260px] mx-auto">
-        ${[1,2,3,4,5,6,7,8,9].map(n => `<button type="button" onclick="tapLoginPin('${n}')" class="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-lg font-bold text-slate-800 transition">${n}</button>`).join('')}
-        <button type="button" onclick="pniLoginPinBuf=''; renderLoginSheet();" class="h-12 rounded-2xl bg-slate-50 hover:bg-slate-200 text-xs font-bold text-slate-500 transition">Hapus</button>
-        <button type="button" onclick="tapLoginPin('0')" class="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-lg font-bold text-slate-800 transition">0</button>
-        <button type="button" onclick="pniLoginPinBuf=pniLoginPinBuf.slice(0,-1); renderLoginSheet();" class="h-12 rounded-2xl bg-slate-50 hover:bg-slate-200 flex items-center justify-center text-slate-600 transition" aria-label="Backspace">
-          <i data-lucide="delete" class="w-5 h-5"></i>
+        ${errorMsg ? `<div class="text-xs font-semibold text-rose-600">${escapeHtml(errorMsg)}</div>` : ''}
+        <button type="submit" class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition" style="background:var(--pni-accent,#0284c7);">
+          Masuk
         </button>
-      </div>
+      </form>
     `;
+    setTimeout(() => { document.getElementById('pni-local-pin-input')?.focus(); }, 0);
   }
   if (window.lucide) lucide.createIcons();
+}
+
+function submitLocalPinForm(ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const inp = document.getElementById('pni-local-pin-input');
+  const val = (inp?.value || '').trim();
+  const users = getPniUsers();
+  const u = users.find(x => x.id === pniLoginSelectedUserId);
+  if (u && u.pin === val) {
+    try { localStorage.setItem(PNI_ACTIVE_USER_KEY, u.id); } catch (e) {}
+    hideLoginScreen();
+    applyRoleAccessToUI();
+    navigate('dashboard');
+    toast(`Selamat datang, ${u.name} (${u.shortRole})`, 'success');
+  } else {
+    renderLoginSheet('PIN salah, silakan coba lagi');
+  }
+  return false;
 }
 
 function selectLoginUser(id) {
@@ -18101,12 +18115,8 @@ function selectLoginUser(id) {
 }
 
 function tapLoginPin(digit) {
-  if (!pniLoginSelectedUserId || pniLoginPinBuf.length >= 4) return;
+  if (!pniLoginSelectedUserId) return;
   pniLoginPinBuf += digit;
-  if (pniLoginPinBuf.length < 4) {
-    renderLoginSheet();
-    return;
-  }
   const users = getPniUsers();
   const u = users.find(x => x.id === pniLoginSelectedUserId);
   if (u && u.pin === pniLoginPinBuf) {
@@ -18115,9 +18125,6 @@ function tapLoginPin(digit) {
     applyRoleAccessToUI();
     navigate('dashboard');
     toast(`Selamat datang, ${u.name} (${u.shortRole})`, 'success');
-  } else {
-    pniLoginPinBuf = '';
-    renderLoginSheet('PIN salah, silakan coba lagi');
   }
 }
 

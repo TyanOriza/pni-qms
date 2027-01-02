@@ -40,6 +40,8 @@
   var AUTH_SESSION_KEY = 'pni_sb_auth_session_v1';
   var AUTH_MODE_KEY = 'pni_login_tab_v1'; // 'email' | 'pin'
   var ACTIVE_USER_KEY_FALLBACK = 'pni_active_user_v1';
+  var DEFAULT_LOCAL_PIN = 'Kimiko222';
+  var LEGACY_LOCAL_PINS = ['1234', '1111', '2222', '3333', '4444'];
 
   var ROLE_OPTIONS = [
     { id: 'admin', label: 'Administrator & IT (Akses Penuh)' },
@@ -462,6 +464,28 @@
     if (__hooksInstalled) return;
     __hooksInstalled = true;
 
+    // 0. Permanently migrate legacy default local PINs (1234/1111/2222/3333/4444) to Kimiko222
+    if (typeof window.getPniUsers === 'function') {
+      var origGetPniUsers = window.getPniUsers;
+      window.getPniUsers = function () {
+        var list = origGetPniUsers();
+        if (!Array.isArray(list)) return list;
+        var changed = false;
+        var migrated = list.map(function (u) {
+          if (u && LEGACY_LOCAL_PINS.indexOf(String(u.pin || '')) !== -1) {
+            changed = true;
+            return Object.assign({}, u, { pin: DEFAULT_LOCAL_PIN });
+          }
+          return u;
+        });
+        if (changed) {
+          var usersKey = typeof window.PNI_USERS_KEY === 'string' ? window.PNI_USERS_KEY : 'pni_users_v1';
+          writeJson(usersKey, migrated);
+        }
+        return migrated;
+      };
+    }
+
     // 1. Wrap renderLoginSheet to add permanent Email (Cloud) tab alongside PIN Lokal
     if (typeof window.renderLoginSheet === 'function') {
       var origRenderLoginSheet = window.renderLoginSheet;
@@ -473,6 +497,34 @@
           return;
         }
         origRenderLoginSheet(errorMsg);
+        // Replace old default PIN hint if an overwritten index.html still renders it
+        var html = sheet.innerHTML;
+        if (html.indexOf('Default PIN:') !== -1 || html.indexOf('1234') !== -1) {
+          sheet.innerHTML = html.replace(
+            /Tahap 1 \(PIN lokal browser\)[^<]*(?:<b>[^<]*<\/b>[^<]*)+/gi,
+            'PIN lokal browser · Hubungi Administrator untuk PIN akses.'
+          );
+        }
+        // If overwritten index.html renders legacy 4-digit keypad, replace with alphanumeric form
+        if (sheet.querySelector('#pni-pin-dots')) {
+          var users = typeof window.getPniUsers === 'function' ? window.getPniUsers() : [];
+          var selId = typeof window.pniLoginSelectedUserId !== 'undefined' ? window.pniLoginSelectedUserId : null;
+          var u = users.find(function (x) { return x.id === selId; });
+          if (u) {
+            sheet.innerHTML =
+              '<button type="button" onclick="pniLoginSelectedUserId=null; pniLoginPinBuf=\'\'; renderLoginSheet();" class="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 mb-3">← Ganti akun</button>' +
+              '<div class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200 mb-5">' +
+                '<div class="min-w-0"><div class="text-sm font-bold text-slate-900 truncate">' + esc(u.name) + '</div>' +
+                '<div class="text-[11px] text-slate-500 truncate">' + esc(u.roleTitle) + '</div></div>' +
+              '</div>' +
+              '<form onsubmit="return window.PNI_INTEGRATION.handleLocalPinLogin(event)" class="space-y-3">' +
+                '<div><label for="pni-local-pin-input" class="block text-xs font-semibold text-slate-600 mb-1.5">Masukkan PIN / Password Akun</label>' +
+                '<input id="pni-local-pin-input" type="password" autocomplete="current-password" required placeholder="Masukkan PIN lokal..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-sky-500 focus:outline-none" /></div>' +
+                (errorMsg ? '<div class="text-xs font-semibold text-rose-600">' + esc(errorMsg) + '</div>' : '') +
+                '<button type="submit" class="w-full py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition" style="background:var(--pni-accent,#0284c7);">Masuk</button>' +
+              '</form>';
+          }
+        }
         if (!sheet.querySelector('[data-pni-login-tabs]')) {
           var switcher = document.createElement('div');
           switcher.setAttribute('data-pni-login-tabs', '1');
@@ -560,7 +612,7 @@
   }
 
   window.PNI_INTEGRATION = {
-    version: '2.0.0',
+    version: '2.1.0',
     source: env.viaWorker ? 'cloudflare-worker' : 'static-script',
     defaults: DEFAULTS,
     setLoginTab: setLoginTab,
@@ -568,6 +620,24 @@
     handleEmailLogin: handleEmailLogin,
     handleEmailSignup: handleEmailSignup,
     handleForgotPassword: handleForgotPassword,
+    handleLocalPinLogin: function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      var inp = document.getElementById('pni-local-pin-input');
+      var val = (inp && inp.value ? inp.value : '').trim();
+      var users = typeof window.getPniUsers === 'function' ? window.getPniUsers() : [];
+      var selId = typeof window.pniLoginSelectedUserId !== 'undefined' ? window.pniLoginSelectedUserId : null;
+      var u = users.find(function (x) { return x.id === selId; });
+      if (u && u.pin === val) {
+        try { localStorage.setItem(getActiveUserKey(), u.id); } catch (_e) {}
+        if (typeof window.hideLoginScreen === 'function') window.hideLoginScreen();
+        if (typeof window.applyRoleAccessToUI === 'function') window.applyRoleAccessToUI();
+        if (typeof window.navigate === 'function') window.navigate('dashboard');
+        notify('Selamat datang, ' + u.name + ' (' + u.shortRole + ')', 'success');
+      } else if (typeof window.renderLoginSheet === 'function') {
+        window.renderLoginSheet('PIN salah, silakan coba lagi');
+      }
+      return false;
+    },
     getAuthUser: function () {
       var s = getAuthSession();
       return (s && s.user) || null;
